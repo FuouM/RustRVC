@@ -214,7 +214,7 @@ mod tests {
     }
 
     fn sorted_centres(c: &[f32]) -> Vec<(i32, i32)> {
-        let mut v: Vec<(i32, i32)> = c.chunks_exact(2).map(|p| (p[0].round() as i32, p[1].round() as i32)).collect();
+        let mut v: Vec<(i32, i32)> = c.as_chunks::<2>().0.iter().map(|p| (p[0].round() as i32, p[1].round() as i32)).collect();
         v.sort();
         v
     }
