@@ -307,7 +307,10 @@ fn device(name: &str) -> Result<Device> {
         "cuda" => Device::cuda(index),
         #[cfg(feature = "wgpu")]
         "wgpu" => Device::wgpu(burn::tensor::DeviceKind::DiscreteGpu(index)),
-        "cuda" | "wgpu" => bail!("this build has no {kind} backend; build rustrvc-train with --features {kind}"),
+        // A guard, so builds with either feature don't flag the arm as unreachable.
+        other if matches!(other, "cuda" | "wgpu") => {
+            bail!("this build has no {kind} backend; build rustrvc-train with --features {kind}")
+        }
         other => bail!("unknown device {other}; use cpu, cuda or wgpu"),
     };
     let _ = index;
