@@ -66,6 +66,21 @@ pub struct Pitch {
     pub hz: Vec<f32>,
 }
 
+impl Pitch {
+    /// Keeps the first `frames` frames.
+    pub fn truncate(&mut self, frames: usize) {
+        self.coarse.truncate(frames);
+        self.hz.truncate(frames);
+    }
+
+    /// Frames `start..end` (`None`: to the end), clamped to the curve.
+    pub fn frames(&self, start: usize, end: Option<usize>) -> Pitch {
+        let end = end.unwrap_or(self.coarse.len()).min(self.coarse.len());
+        let start = start.min(end);
+        Pitch { coarse: self.coarse[start..end].to_vec(), hz: self.hz[start..end].to_vec() }
+    }
+}
+
 /// `np.interp` over the unvoiced (0 Hz) frames: each takes the line between its voiced
 /// neighbours, the edges take the nearest voiced value. With no voiced frame at all the
 /// curve stays at 0 (NumPy raises there and the pipeline keeps the zeros).
@@ -164,6 +179,18 @@ mod tests {
         let p = post_process(&[220.0], 12.0);
         assert!((p.hz[0] - 440.0).abs() < 1e-4);
         assert!(p.coarse[0] > 1 && p.coarse[0] < 255);
+    }
+
+    #[test]
+    fn frame_ranges_clamp_to_the_curve() {
+        let p = Pitch { coarse: vec![1, 2, 3, 4], hz: vec![10.0, 20.0, 30.0, 40.0] };
+        assert_eq!(p.frames(1, Some(3)), Pitch { coarse: vec![2, 3], hz: vec![20.0, 30.0] });
+        assert_eq!(p.frames(2, None), Pitch { coarse: vec![3, 4], hz: vec![30.0, 40.0] });
+        assert_eq!(p.frames(3, Some(9)).coarse, vec![4]);
+        assert!(p.frames(6, Some(5)).coarse.is_empty());
+        let mut q = p.clone();
+        q.truncate(2);
+        assert_eq!(q, Pitch { coarse: vec![1, 2], hz: vec![10.0, 20.0] });
     }
 
     #[test]

@@ -20,9 +20,6 @@ use rustrvc_core::{
 use serde_json::json;
 use yojin::runtime::Backend;
 
-/// Input extensions `convert` picks up in a folder.
-const AUDIO_EXTENSIONS: [&str; 9] = ["wav", "flac", "mp3", "m4a", "ogg", "aac", "aiff", "aif", "opus"];
-
 #[derive(Parser)]
 #[command(name = "rustrvc-cli", version, about = "RVC voice conversion in Rust")]
 struct Cli {
@@ -158,7 +155,7 @@ fn voices(as_json: bool) -> Result<()> {
             .iter()
             .map(|(dir, v)| match v {
                 Ok(v) => json!({
-                    "dir": dir, "name": v.name, "version": engine::version_label(v.version), "f0": v.f0,
+                    "dir": dir, "name": v.name, "version": v.version.label(), "f0": v.f0,
                     "sampleRate": v.sample_rate, "speakers": v.speakers, "speakerInfo": v.speaker_info, "index": v.index,
                 }),
                 Err(e) => json!({ "dir": dir, "error": format!("{e:#}") }),
@@ -175,7 +172,7 @@ fn voices(as_json: bool) -> Result<()> {
             Ok(v) => println!(
                 "{}\t{} {}\t{} Hz\t{}",
                 v.name,
-                engine::version_label(v.version),
+                v.version.label(),
                 if v.f0 { "pitch" } else { "no pitch" },
                 v.sample_rate,
                 v.index.as_deref().unwrap_or("no index")
@@ -269,7 +266,7 @@ fn walk(dir: &Path, recursive: bool, out: &mut Vec<PathBuf>) -> Result<()> {
             if recursive {
                 walk(&path, recursive, out)?;
             }
-        } else if path.extension().and_then(|e| e.to_str()).is_some_and(|e| AUDIO_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str())) {
+        } else if path.extension().and_then(|e| e.to_str()).is_some_and(|e| audio::EXTENSIONS.contains(&e.to_ascii_lowercase().as_str())) {
             out.push(path);
         }
     }
@@ -314,13 +311,7 @@ fn convert(args: ConvertArgs, as_json: bool) -> Result<()> {
     let guard = engine.guard()?;
     let t = Instant::now();
     engine.load(&voice, args.index.as_deref(), &guard)?;
-    eprintln!(
-        "{}: {} on {} (loaded in {:.1} s)",
-        voice.name,
-        engine::version_label(voice.version),
-        engine.config().backend,
-        t.elapsed().as_secs_f64()
-    );
+    eprintln!("{}: {} on {} (loaded in {:.1} s)", voice.name, voice.version, engine.config().backend, t.elapsed().as_secs_f64());
     let mut results = Vec::new();
     let mut failed = 0;
     for (input, output, fmt) in &jobs {
