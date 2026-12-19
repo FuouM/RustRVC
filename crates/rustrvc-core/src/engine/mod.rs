@@ -2,6 +2,7 @@
 //! one voice, and `Pipeline.pipeline` (`infer/vc/pipeline.py`) on top of them. The CLI
 //! and the app drive the same [`Engine`].
 
+mod extract;
 mod nets;
 mod options;
 
@@ -18,6 +19,7 @@ use yojin::{
     safety::{Ledger, Policy, Safety},
 };
 
+pub use self::extract::Extractor;
 use self::nets::SynthInputs;
 pub use self::options::{EngineConfig, F0Method, Options, Output, Progress, Timings};
 use crate::{
@@ -61,17 +63,7 @@ impl Engine {
     /// `runtime`: the process's ONNX Runtime (one per process; [`open_runtime`]).
     pub fn new(runtime: Arc<Runtime>, models: &Path, cfg: EngineConfig) -> Result<Self> {
         let base = BaseManifest::read(&models.join("base"))?;
-        let mut session = SessionConfig::new(cfg.backend);
-        session.adapter = cfg.adapter;
-        if cfg.cpu_threads > 0 {
-            session.cpu_threads = cfg.cpu_threads;
-        }
-        if cfg.backend != Backend::Cpu {
-            session.optimized_cache = Some(catalog::ort_cache_dir(models));
-            // Voices are the user's own exports, never proven elsewhere: a graph's first GPU
-            // run records its proof; a lost device still locks GPU work until cleared.
-            session.safety = Some(Safety { policy: Policy::Prove, ..Safety::new(Ledger::new(catalog::ledger_path(models))) });
-        }
+        let session = session_config(models, &cfg);
         Ok(Self { runtime, models: models.to_path_buf(), base, cfg, session, loaded: None, mel: MelSpectrogram::new(MelConfig::RMVPE) })
     }
 
@@ -85,21 +77,7 @@ impl Engine {
 
     /// A memory guard for one job on this engine's backend.
     pub fn guard(&self) -> Result<MemoryGuard> {
-        if self.cfg.backend == Backend::Cpu {
-            ensure!(self.cfg.vram_cap.is_none(), "a VRAM limit applies to GPU backends only");
-            return MemoryGuard::start(None);
-        }
-        #[cfg(windows)]
-        {
-            let gpu = yojin::gpu::Gpu::open(self.cfg.adapter)?;
-            let limit = gpu.limit(self.cfg.vram_cap)?;
-            MemoryGuard::start(Some((self.cfg.adapter, limit)))
-        }
-        #[cfg(not(windows))]
-        {
-            ensure!(self.cfg.vram_cap.is_none(), "VRAM limits need DXGI and are Windows-only for now");
-            MemoryGuard::start(None)
-        }
+        start_guard(&self.cfg)
     }
 
     /// Loads `voice` (and the base networks it needs); a no-op when it is loaded.
@@ -190,6 +168,41 @@ impl Engine {
         // Scaled to a 0.99 peak when it would clip (the int16 conversion's `audio_max`).
         crate::audio::normalize_peak(&mut out, 0.99);
         Ok(Output { audio: out, sample_rate: rate, index_used: index.map(|i| i.path.clone()), timings })
+    }
+}
+
+/// ONNX Runtime session settings for `cfg` with models under `models`.
+fn session_config(models: &Path, cfg: &EngineConfig) -> SessionConfig {
+    let mut session = SessionConfig::new(cfg.backend);
+    session.adapter = cfg.adapter;
+    if cfg.cpu_threads > 0 {
+        session.cpu_threads = cfg.cpu_threads;
+    }
+    if cfg.backend != Backend::Cpu {
+        session.optimized_cache = Some(catalog::ort_cache_dir(models));
+        // Voices are the user's own exports, never proven elsewhere: a graph's first GPU
+        // run records its proof; a lost device still locks GPU work until cleared.
+        session.safety = Some(Safety { policy: Policy::Prove, ..Safety::new(Ledger::new(catalog::ledger_path(models))) });
+    }
+    session
+}
+
+/// A memory guard for one job on `cfg`'s backend.
+fn start_guard(cfg: &EngineConfig) -> Result<MemoryGuard> {
+    if cfg.backend == Backend::Cpu {
+        ensure!(cfg.vram_cap.is_none(), "a VRAM limit applies to GPU backends only");
+        return MemoryGuard::start(None);
+    }
+    #[cfg(windows)]
+    {
+        let gpu = yojin::gpu::Gpu::open(cfg.adapter)?;
+        let limit = gpu.limit(cfg.vram_cap)?;
+        MemoryGuard::start(Some((cfg.adapter, limit)))
+    }
+    #[cfg(not(windows))]
+    {
+        ensure!(cfg.vram_cap.is_none(), "VRAM limits need DXGI and are Windows-only for now");
+        MemoryGuard::start(None)
     }
 }
 

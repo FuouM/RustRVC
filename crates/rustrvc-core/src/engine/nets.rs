@@ -10,9 +10,13 @@ use crate::{
     mel::MelSpectrogram,
 };
 
-/// `Pipeline.get_f0` with RMVPE: log-mel, the network on frames padded to a multiple of
-/// 32 (zeros), decode at threshold 0.03, then the curve's post-processing.
+/// `Pipeline.get_f0` with RMVPE: [`rmvpe_curve`], then the curve's post-processing.
 pub(super) fn rmvpe_pitch(rmvpe: &mut Model, mel: &MelSpectrogram, audio: &[f32], semitones: f64, guard: &MemoryGuard) -> Result<Pitch> {
+    Ok(f0::post_process(&rmvpe_curve(rmvpe, mel, audio, guard)?, semitones))
+}
+
+/// `RMVPE.infer_from_audio(audio, thred=0.03)`: the decoded curve in Hz, 0 where unvoiced.
+pub(super) fn rmvpe_curve(rmvpe: &mut Model, mel: &MelSpectrogram, audio: &[f32], guard: &MemoryGuard) -> Result<Vec<f32>> {
     let cfg = *mel.config();
     let frames = cfg.frames(audio.len());
     let padded_frames = f0::rmvpe_padded_frames(frames);
@@ -29,8 +33,7 @@ pub(super) fn rmvpe_pitch(rmvpe: &mut Model, mel: &MelSpectrogram, audio: &[f32]
         "RMVPE returned {shape:?}, expected [1, {padded_frames}, {}]",
         f0::RMVPE_BINS
     );
-    let decoded = f0::rmvpe_decode(&hidden[..frames * f0::RMVPE_BINS], f0::RMVPE_THRESHOLD);
-    Ok(f0::post_process(&decoded, semitones))
+    Ok(f0::rmvpe_decode(&hidden[..frames * f0::RMVPE_BINS], f0::RMVPE_THRESHOLD))
 }
 
 /// HuBERT features of 16 kHz `audio`: `[frames][dim]` row-major, and the frame count.

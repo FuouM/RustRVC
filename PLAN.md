@@ -44,10 +44,11 @@ fixtures and the converter read from it.
 5. **Model tools.** Checkpoint info, merge, extract small model, change speaker names
    (`train/process_ckpt.py`), on the `.pth` reader.
 6. **More pitch methods.** PM (port Praat's `to_pitch_ac`), FCPE (ONNX).
-7. **Training.** Preprocessing (slicer, resample, normalise), F0 and HuBERT feature
-   extraction and index training (IVF k-means) are inference-side work and port well.
-   The GAN training loop itself needs a training runtime (candle/burn) and is the last
-   and largest step; until then `train/` stays the trainer.
+7. **Training.** `crates/rustrvc-train`, stacked PRs: dataset preparation
+   (preprocess, pitch and HuBERT extraction on the conversion networks, file list,
+   retrieval index with faiss' k-means and IVF-Flat writer), then the synthesiser,
+   discriminators and losses on [burn](https://burn.dev) (CUDA, Vulkan/DX12/Metal
+   through wgpu, CPU), then the training loop, checkpoints and the voice export.
 8. **Separation and VST.** Source separation is Sabitori's job (shared yojin);
    `RVCRealtimeVST`'s Python worker is replaced by the Rust realtime engine.
 
