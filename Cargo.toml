@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
-members = ["crates/rustrvc-core", "crates/rustrvc-cli"]
-default-members = ["crates/rustrvc-core", "crates/rustrvc-cli"]
+members = ["crates/rustrvc-core", "crates/rustrvc-cli", "src-tauri"]
+default-members = ["crates/rustrvc-core", "crates/rustrvc-cli", "src-tauri"]
 
 [workspace.package]
 version = "0.1.0"

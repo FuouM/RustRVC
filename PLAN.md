@@ -61,7 +61,10 @@ fixtures and the converter read from it.
   (`converter/golden.py`): same length, 72–79 dB SNR against the WebUI's int16 output
   (7 s clips, v2 48k with pitch and v1 40k without; a 96 s clip cut in 3 pieces, v1 40k
   with pitch, index rate 0.5, protect 0.2).
-- Not yet: real voices by ear, DirectML and WebGPU (RMVPE's GRU may need the RNN
+- The app (`src-tauri` + `src/`, Linux under Xvfb, ONNX Runtime CPU): it lists the
+  voices, queues a file from the file dialog and converts it; the output is bit-identical
+  to `rustrvc-cli convert` with the same settings.
+- Not yet: real voices by ear, the app on Windows, DirectML and WebGPU (RMVPE's GRU may need the RNN
   unrolling Sabitori does for the WebGPU EP).
 
 ## Reference facts
