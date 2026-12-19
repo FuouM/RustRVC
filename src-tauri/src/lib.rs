@@ -1,5 +1,6 @@
 //! RustRVC desktop app: Tauri commands over `rustrvc-core`.
 
+mod error;
 mod job;
 mod settings;
 
@@ -8,8 +9,9 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use error::{CmdResult, blocking};
 use rustrvc_core::{
-    catalog::{self, Speaker},
+    catalog::{self, Speaker, VoiceManifest},
     engine,
 };
 use serde::Serialize;
@@ -24,19 +26,15 @@ struct AppState {
 }
 
 impl AppState {
-    fn runtime(&self) -> Result<Arc<Runtime>, String> {
-        let mut slot = self.runtime.lock().map_err(|_| "runtime lock poisoned".to_owned())?;
+    fn runtime(&self) -> anyhow::Result<Arc<Runtime>> {
+        let mut slot = self.runtime.lock().map_err(|_| anyhow::anyhow!("runtime lock poisoned"))?;
         if let Some(rt) = &*slot {
             return Ok(rt.clone());
         }
-        let rt = engine::open_runtime().map_err(err)?;
+        let rt = engine::open_runtime()?;
         *slot = Some(rt.clone());
         Ok(rt)
     }
-}
-
-fn err(e: anyhow::Error) -> String {
-    format!("{e:#}")
 }
 
 #[derive(Serialize)]
@@ -62,12 +60,12 @@ struct SystemInfo {
 }
 
 #[tauri::command]
-async fn system_info(state: State<'_, AppState>) -> Result<SystemInfo, String> {
+async fn system_info(state: State<'_, AppState>) -> CmdResult<SystemInfo> {
     let runtime = state.runtime();
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         let (ep_devices, runtime_error) = match &runtime {
             Ok(rt) => (rt.devices(), None),
-            Err(e) => (Vec::new(), Some(e.clone())),
+            Err(e) => (Vec::new(), Some(format!("{e:#}"))),
         };
         Ok(SystemInfo {
             version: env!("CARGO_PKG_VERSION"),
@@ -75,13 +73,12 @@ async fn system_info(state: State<'_, AppState>) -> Result<SystemInfo, String> {
             runtime_error,
             ep_devices,
             #[cfg(windows)]
-            adapters: yojin::gpu::adapters().map_err(err)?,
+            adapters: yojin::gpu::adapters()?,
             cpu_threads: default_cpu_threads(),
             backends: Backend::ALL.iter().map(|&b| BackendInfo { id: b, label: b.label() }).collect(),
         })
     })
     .await
-    .map_err(|e| e.to_string())?
 }
 
 #[derive(Serialize)]
@@ -112,41 +109,45 @@ struct VoiceInfo {
     error: Option<String>,
 }
 
+impl VoiceInfo {
+    /// One entry of [`catalog::voices`]: the manifest, or why it could not be read.
+    fn new(dir: PathBuf, manifest: anyhow::Result<VoiceManifest>) -> Self {
+        match manifest {
+            Ok(v) => VoiceInfo {
+                dir,
+                version: Some(v.version.label()),
+                f0: v.f0,
+                sample_rate: v.sample_rate,
+                speakers: v.speakers,
+                default_speaker: v.default_speaker(),
+                index: v.index_path(),
+                name: v.name,
+                speaker_info: v.speaker_info,
+                error: None,
+            },
+            Err(e) => VoiceInfo {
+                name: dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+                dir,
+                version: None,
+                f0: false,
+                sample_rate: 0,
+                speakers: 0,
+                speaker_info: Vec::new(),
+                default_speaker: 0,
+                index: None,
+                error: Some(format!("{e:#}")),
+            },
+        }
+    }
+}
+
 /// The models folder and its voices.
 #[tauri::command]
-async fn scan_models() -> Result<ModelsInfo, String> {
-    tauri::async_runtime::spawn_blocking(|| -> anyhow::Result<ModelsInfo> {
+async fn scan_models() -> CmdResult<ModelsInfo> {
+    blocking(|| {
         let dir = catalog::models_dir()?;
         let base = catalog::BaseManifest::read(&dir.join("base"));
-        let voices = catalog::voices(&dir)
-            .into_iter()
-            .map(|(path, v)| match v {
-                Ok(v) => VoiceInfo {
-                    dir: path,
-                    name: v.name.clone(),
-                    version: Some(v.version.label()),
-                    f0: v.f0,
-                    sample_rate: v.sample_rate,
-                    speakers: v.speakers,
-                    default_speaker: v.default_speaker(),
-                    index: v.index_path(),
-                    speaker_info: v.speaker_info,
-                    error: None,
-                },
-                Err(e) => VoiceInfo {
-                    name: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
-                    dir: path,
-                    version: None,
-                    f0: false,
-                    sample_rate: 0,
-                    speakers: 0,
-                    speaker_info: Vec::new(),
-                    default_speaker: 0,
-                    index: None,
-                    error: Some(format!("{e:#}")),
-                },
-            })
-            .collect();
+        let voices = catalog::voices(&dir).into_iter().map(|(path, v)| VoiceInfo::new(path, v)).collect();
         Ok(ModelsInfo {
             from_env: std::env::var_os(catalog::MODELS_DIR_ENV).is_some(),
             base_ready: base.is_ok(),
@@ -156,14 +157,12 @@ async fn scan_models() -> Result<ModelsInfo, String> {
         })
     })
     .await
-    .map_err(|e| e.to_string())?
-    .map_err(err)
 }
 
 #[tauri::command]
-fn start_job(app: AppHandle, state: State<'_, AppState>, request: job::StartJob) -> Result<(), String> {
+fn start_job(app: AppHandle, state: State<'_, AppState>, request: job::StartJob) -> CmdResult<()> {
     let rt = state.runtime()?;
-    state.jobs.start(app, rt, request)
+    Ok(state.jobs.start(app, rt, request)?)
 }
 
 /// Stops the running job: the current file stops at once, the rest stay queued.
@@ -199,8 +198,8 @@ fn queue_requeue(app: AppHandle, state: State<'_, AppState>, id: job::ItemId) {
 
 /// Frees the loaded voice (its sessions' memory).
 #[tauri::command]
-fn unload_voice(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    state.jobs.unload(&app)
+fn unload_voice(app: AppHandle, state: State<'_, AppState>) -> CmdResult<()> {
+    Ok(state.jobs.unload(&app)?)
 }
 
 /// WebView2's profile folder override (the app's UI cache and storage).

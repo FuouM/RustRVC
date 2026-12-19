@@ -22,7 +22,9 @@ reference facts. The Python code (`infer/`, `train/`, `webui.py`, `realtime_gui.
   `infer/cli.py`. The ONNX Runtime libraries come from yojin's `download_ort.ps1 -Dest .`
   (or `download_ort.sh .`) and are staged next to the executables when present;
   `RUSTRVC_RUNTIME_DIR` points elsewhere.
-- `src-tauri` (crate `rustrvc`): the Tauri app's commands (`lib.rs`), the conversion
+- `src-tauri` (crate `rustrvc`): the Tauri app's commands (`lib.rs`; they return
+  `error::CmdResult`, a string for the UI, and run file and model work through
+  `error::blocking`), the conversion
   queue and its worker thread (`job.rs`: one engine kept between jobs while its settings
   and models folder stay the same; outputs `<input>_<voice>.<ext>`, never overwriting),
   the settings commands (`settings.rs`, over `rustrvc_core::settings`).
