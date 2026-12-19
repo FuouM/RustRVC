@@ -8,8 +8,18 @@ repository.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+burn.workspace = true
 clap.workspace = true
+half.workspace = true
+pytorch-reader.workspace = true
+realfft.workspace = true
 rustrvc-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 yojin.workspace = true
+zip.workspace = true
+
+[features]
+# GPU training backends (the CPU backend is always built).
+cuda = ["burn/cuda"]
+wgpu = ["burn/wgpu"]
