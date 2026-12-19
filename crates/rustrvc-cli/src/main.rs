@@ -211,7 +211,7 @@ fn index_info(path: &Path, as_json: bool) -> Result<()> {
 }
 
 fn devices(as_json: bool) -> Result<()> {
-    let rt = yojin::runtime::Runtime::new(&engine::runtime_dir()?)?;
+    let rt = engine::open_runtime()?;
     let devices = rt.devices();
     if as_json {
         println!("{}", json!({ "ok": true, "devices": devices }));
@@ -310,7 +310,7 @@ fn convert(args: ConvertArgs, as_json: bool) -> Result<()> {
         cpu_threads: args.threads,
         vram_cap: args.vram_limit_gb.map(|g| (g * 1024.0 * 1024.0 * 1024.0) as u64),
     };
-    let mut engine = Engine::new(&engine::runtime_dir()?, &models, cfg)?;
+    let mut engine = Engine::new(engine::open_runtime()?, &models, cfg)?;
     let guard = engine.guard()?;
     let t = Instant::now();
     engine.load(&voice, args.index.as_deref(), &guard)?;

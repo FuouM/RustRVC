@@ -4,6 +4,7 @@
 
 use std::{
     path::{Path, PathBuf},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -156,7 +157,7 @@ struct Loaded {
 
 /// Sessions for one voice at a time, reused across conversions.
 pub struct Engine {
-    runtime: Runtime,
+    runtime: Arc<Runtime>,
     models: PathBuf,
     base: BaseManifest,
     cfg: EngineConfig,
@@ -166,10 +167,9 @@ pub struct Engine {
 }
 
 impl Engine {
-    /// `runtime_dir`: where the ONNX Runtime libraries are (next to the executable).
-    pub fn new(runtime_dir: &Path, models: &Path, cfg: EngineConfig) -> Result<Self> {
+    /// `runtime`: the process's ONNX Runtime (one per process; [`open_runtime`]).
+    pub fn new(runtime: Arc<Runtime>, models: &Path, cfg: EngineConfig) -> Result<Self> {
         let base = BaseManifest::read(&models.join("base"))?;
-        let runtime = Runtime::new(runtime_dir)?;
         let mut session = SessionConfig::new(cfg.backend);
         session.adapter = cfg.adapter;
         if cfg.cpu_threads > 0 {
@@ -469,6 +469,12 @@ pub fn runtime_dir() -> Result<PathBuf> {
         Some(d) => Ok(PathBuf::from(d)),
         None => catalog::exe_dir(),
     }
+}
+
+/// Loads ONNX Runtime from [`runtime_dir`]. ONNX Runtime allows one environment per
+/// process: open it once and share it between engines.
+pub fn open_runtime() -> Result<Arc<Runtime>> {
+    Ok(Arc::new(Runtime::new(&runtime_dir()?)?))
 }
 
 /// The version of a voice as a label (`v1` / `v2`).
