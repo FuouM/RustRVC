@@ -58,12 +58,22 @@ impl Rng {
     /// The first `take` entries of a random permutation of `0..n` (partial Fisher–Yates).
     pub fn sample(&mut self, n: usize, take: usize) -> Vec<usize> {
         let mut perm: Vec<usize> = (0..n).collect();
-        for i in 0..take.min(n) {
-            let j = i + self.below(n - i);
-            perm.swap(i, j);
-        }
+        self.partial_shuffle(&mut perm, take);
         perm.truncate(take.min(n));
         perm
+    }
+
+    /// Fisher–Yates over the whole slice.
+    pub fn shuffle<T>(&mut self, v: &mut [T]) {
+        self.partial_shuffle(v, v.len());
+    }
+
+    fn partial_shuffle<T>(&mut self, v: &mut [T], take: usize) {
+        let n = v.len();
+        for i in 0..take.min(n) {
+            let j = i + self.below(n - i);
+            v.swap(i, j);
+        }
     }
 }
 
@@ -88,5 +98,16 @@ mod tests {
         // SplitMix64 from state 0: the first outputs of the reference generator.
         assert_eq!(splitmix64(0), 0xE220_A839_7B1D_CDAF);
         assert_eq!(splitmix64(0x9E37_79B9_7F4A_7C15), 0x6E78_9E6A_A1B9_65F4);
+    }
+
+    #[test]
+    fn shuffle_is_a_permutation() {
+        let mut v: Vec<u32> = (0..50).collect();
+        Rng::new(9).shuffle(&mut v);
+        let mut s = v.clone();
+        s.sort();
+        assert_eq!(s, (0..50).collect::<Vec<_>>());
+        assert_ne!(v, s);
+        assert_eq!(Rng::new(9).sample(50, 50), Rng::new(9).sample(50, 50));
     }
 }

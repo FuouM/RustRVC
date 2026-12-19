@@ -122,7 +122,7 @@ impl ModuleVisitor for GradsByName<'_> {
 fn generator_step_matches_pytorch() {
     let r = reference();
     let r = &r["generatorStep"];
-    let device = Device::flex().autodiff();
+    let device = test_device().autodiff();
     let cfg = Config::default_for(Version::V1, Rate::K40);
     let net = filled(Synthesizer::new(&cfg, Version::V1, true, &device));
     let lengths: Vec<usize> = r["lengths"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap() as usize).collect();
@@ -179,7 +179,7 @@ fn generator_step_matches_pytorch() {
 fn flow_reverse_matches_pytorch() {
     // Runs the forward step's flow output back through the flow; checked in the step test
     // via `z_p`, here only that reverse inverts forward.
-    let device = Device::flex();
+    let device = test_device();
     let cfg = Config::default_for(Version::V1, Rate::K40);
     let net = filled(Synthesizer::new(&cfg, Version::V1, true, &device));
     let (b, t) = (2, 9);
@@ -195,7 +195,7 @@ fn flow_reverse_matches_pytorch() {
 #[test]
 fn decoder_and_encoder_v2_match_pytorch() {
     let r = reference();
-    let device = Device::flex();
+    let device = test_device();
     let cfg = Config::default_for(Version::V2, Rate::K48);
     let net = filled(Synthesizer::new(&cfg, Version::V2, false, &device));
     let sid = Tensor::<1, Int>::from_data(TensorData::new(vec![1i64, 2], [2]), &device).reshape([2, 1]);
@@ -211,7 +211,7 @@ fn decoder_and_encoder_v2_match_pytorch() {
 fn discriminators(v2: bool) {
     let r = reference();
     let r = &r[if v2 { "discV2" } else { "discV1" }];
-    let device = Device::flex().autodiff();
+    let device = test_device().autodiff();
     let disc = filled(MultiPeriodDiscriminator::new(v2, &device));
     let y = tensor(uniform("input.y", 2 * 3000), [2, 1, 3000], &device);
     let yh = tensor(uniform("input.yhat", 2 * 3000).iter().map(|v| v * 0.8).collect(), [2, 1, 3000], &device).require_grad();
@@ -255,4 +255,10 @@ fn spectrogram_matches_pytorch() {
     let s = StftSpec { n_fft: 2048, hop: 400, win: 2048 };
     let spec = mel::spectrogram(&w, &s);
     check("spectrogram", &spec, &[s.bins(), s.frames(n)], &r["spec"], 1e-4);
+}
+
+/// `RUSTRVC_TEST_DEVICE` (`cpu` by default; `wgpu` with `--features wgpu`), so the same
+/// checks run on a GPU backend.
+fn test_device() -> Device {
+    rustrvc_train::device(&std::env::var("RUSTRVC_TEST_DEVICE").unwrap_or_else(|_| "cpu".into())).unwrap()
 }

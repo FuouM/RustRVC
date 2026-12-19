@@ -10,9 +10,10 @@ use rustrvc_core::{
     catalog::Version,
     index::{self, IvfFlat},
     kmeans,
+    noise::Rng,
 };
 
-use crate::{experiment::Experiment, filelist::shuffle, npy};
+use crate::{experiment::Experiment, npy};
 
 /// What [`build`] wrote.
 #[derive(Debug)]
@@ -44,7 +45,7 @@ pub fn build(exp: &Experiment, version: Version, threads: usize, seed: u64) -> R
         rows.extend(a.into_f32().chunks_exact(dim).map(<[f32]>::to_vec));
     }
     let frames = rows.len();
-    shuffle(&mut rows, seed);
+    Rng::new(seed).shuffle(&mut rows);
     let mut data: Vec<f32> = rows.concat();
     if frames > index::REDUCE_ABOVE {
         data = kmeans::minibatch_kmeans(&data, dim, index::REDUCED_CENTRES, 256 * threads.max(1), seed);

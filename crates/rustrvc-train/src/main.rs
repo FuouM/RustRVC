@@ -9,8 +9,7 @@ use std::{
     time::Instant,
 };
 
-use anyhow::{Context, Result, bail};
-use burn::tensor::Device;
+use anyhow::{Result, bail};
 use clap::{Args, Parser, Subcommand};
 use rustrvc_core::{
     catalog::{self, Version},
@@ -58,6 +57,20 @@ struct ExpArgs {
     exp: PathBuf,
 }
 
+/// What kind of voice the experiment trains.
+#[derive(Args)]
+struct VoiceArgs {
+    /// Training rate: 32k, 40k or 48k.
+    #[arg(long)]
+    sr: Rate,
+    /// v1 (256-dimensional HuBERT features) or v2 (768).
+    #[arg(long)]
+    version: Version,
+    /// A voice that does not follow pitch.
+    #[arg(long)]
+    no_f0: bool,
+}
+
 #[derive(Args)]
 struct PreprocessArgs {
     #[command(flatten)]
@@ -100,12 +113,8 @@ struct ExtractArgs {
 struct FilelistArgs {
     #[command(flatten)]
     exp: ExpArgs,
-    #[arg(long)]
-    sr: Rate,
-    #[arg(long)]
-    version: Version,
-    #[arg(long)]
-    no_f0: bool,
+    #[command(flatten)]
+    voice: VoiceArgs,
     /// Speaker id the clips train (0–108).
     #[arg(long, default_value_t = 0)]
     speaker: i64,
@@ -130,12 +139,8 @@ struct IndexArgs {
 struct TrainArgs {
     #[command(flatten)]
     exp: ExpArgs,
-    #[arg(long)]
-    sr: Rate,
-    #[arg(long)]
-    version: Version,
-    #[arg(long)]
-    no_f0: bool,
+    #[command(flatten)]
+    voice: VoiceArgs,
     /// Train up to this epoch.
     #[arg(long, default_value_t = 20)]
     epochs: usize,
@@ -156,7 +161,8 @@ struct TrainArgs {
     /// Write a small model at every save too.
     #[arg(long)]
     save_weights: bool,
-    /// cpu, cuda[:N] (with the cuda feature) or wgpu[:N] (with the wgpu feature).
+    /// cpu, cuda[:N] (with the cuda feature) or wgpu (with the wgpu feature: the best GPU;
+    /// wgpu:N for the Nth discrete one).
     #[arg(long, default_value = "cpu")]
     device: String,
     #[arg(long, default_value_t = 0)]
@@ -173,12 +179,8 @@ struct ExportArgs {
     /// Output .pth.
     #[arg(long)]
     output: PathBuf,
-    #[arg(long)]
-    sr: Rate,
-    #[arg(long)]
-    version: Version,
-    #[arg(long)]
-    no_f0: bool,
+    #[command(flatten)]
+    voice: VoiceArgs,
 }
 
 fn main() -> ExitCode {
@@ -261,14 +263,15 @@ fn run_filelist(a: &FilelistArgs, json: bool) -> Result<()> {
     if !(0..=108).contains(&a.speaker) {
         bail!("speaker id {} is outside 0–108", a.speaker);
     }
-    let f0 = !a.no_f0;
-    let mute = filelist::Mute::new(&exp, a.version).entry(&exp, a.sr, f0, a.speaker)?;
-    let list = filelist::build(&exp, a.version, f0, a.speaker, &mute, a.seed)?;
+    let v = &a.voice;
+    let f0 = !v.no_f0;
+    let mute = filelist::Mute::new(&exp, v.version).entry(&exp, v.sr, f0, a.speaker)?;
+    let list = filelist::build(&exp, v.version, f0, a.speaker, &mute, a.seed)?;
     filelist::write(&exp.filelist(), &list)?;
     let config_path = exp.config();
     // An existing config.json is kept, as the WebUI keeps it.
     if !config_path.is_file() {
-        Config::default_for(a.version, a.sr).write(&config_path)?;
+        Config::default_for(v.version, v.sr).write(&config_path)?;
     }
     eprintln!("{} entries in {}", list.len(), exp.filelist().display());
     if json {
@@ -295,34 +298,12 @@ fn run_index(a: &IndexArgs, json: bool) -> Result<()> {
     Ok(())
 }
 
-/// The autodiff device `name` names.
-fn device(name: &str) -> Result<Device> {
-    let (kind, index) = match name.split_once(':') {
-        Some((k, i)) => (k, i.parse::<usize>().with_context(|| format!("device index in {name}"))?),
-        None => (name, 0),
-    };
-    let d = match kind {
-        "cpu" => Device::flex(),
-        #[cfg(feature = "cuda")]
-        "cuda" => Device::cuda(index),
-        #[cfg(feature = "wgpu")]
-        "wgpu" => Device::wgpu(burn::tensor::DeviceKind::DiscreteGpu(index)),
-        // A guard, so builds with either feature don't flag the arm as unreachable.
-        other if matches!(other, "cuda" | "wgpu") => {
-            bail!("this build has no {kind} backend; build rustrvc-train with --features {kind}")
-        }
-        other => bail!("unknown device {other}; use cpu, cuda or wgpu"),
-    };
-    let _ = index;
-    Ok(d.autodiff())
-}
-
 fn run_train(a: &TrainArgs, json: bool) -> Result<()> {
     let exp = Experiment::new(&a.exp.exp);
     let opts = trainer::Options {
-        version: a.version,
-        rate: a.sr,
-        f0: !a.no_f0,
+        version: a.voice.version,
+        rate: a.voice.sr,
+        f0: !a.voice.no_f0,
         epochs: a.epochs,
         save_every: a.save_every,
         batch_size: a.batch_size,
@@ -332,7 +313,7 @@ fn run_train(a: &TrainArgs, json: bool) -> Result<()> {
         save_weights: a.save_weights,
         seed: a.seed,
     };
-    let device = device(&a.device)?;
+    let device = rustrvc_train::device(&a.device)?.autodiff();
     let voice = trainer::train(&exp, &opts, &device, &mut |e| match e {
         Event::Resumed { epoch, step } => eprintln!("resuming at epoch {epoch} (step {step})"),
         Event::Pretrained { what, missing, unused } => {
@@ -360,7 +341,8 @@ fn run_train(a: &TrainArgs, json: bool) -> Result<()> {
 fn run_export(a: &ExportArgs, json: bool) -> Result<()> {
     let exp = Experiment::new(&a.exp.exp);
     let cfg = Config::read(&exp.config())?;
-    export::from_checkpoint(&a.checkpoint, &a.output, &cfg, a.sr, !a.no_f0, a.version, 0)?;
+    let v = &a.voice;
+    export::from_checkpoint(&a.checkpoint, &a.output, &cfg, v.sr, !v.no_f0, v.version, 0)?;
     eprintln!("wrote {}", a.output.display());
     if json {
         println!("{}", json!({ "ok": true, "output": a.output }));
