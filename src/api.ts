@@ -57,9 +57,12 @@ export interface ModelsInfo {
   voices: VoiceInfo[];
 }
 
+/** `job::Stage`: what a running item is doing. */
+export type Stage = "Reading" | "Pitch" | "Converting";
+
 export type ItemState =
   | { kind: "queued" }
-  | { kind: "running"; stage: string; done: number; total: number }
+  | { kind: "running"; stage: Stage; done: number; total: number }
   | { kind: "done"; output: string; seconds: number }
   | { kind: "failed"; error: string }
   | { kind: "cancelled" };
@@ -125,6 +128,7 @@ export interface StartJob {
   only: number[] | null;
 }
 
+/** `rustrvc_core::audio::EXTENSIONS`. */
 export const AUDIO_EXTENSIONS = ["wav", "flac", "mp3", "m4a", "ogg", "aac", "aiff", "aif", "opus"];
 
 export const api = {

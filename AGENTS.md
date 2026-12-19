@@ -25,9 +25,10 @@ reference facts. The Python code (`infer/`, `train/`, `webui.py`, `realtime_gui.
   and models folder stay the same; outputs `<input>_<voice>.<ext>`, never overwriting),
   `settings.json` next to the executable (`settings.rs`, ported from Sabitori).
 - `src/`: Solid 2 + `soulwindow` (pinned tag) frontend in Sabitori's DAW layout:
-  `App.tsx` (menu, transport, inspector, status bar; settings saved on each change),
-  `Queue.tsx`, `api.ts` (command and event types; keep them in step with the Rust
-  structs), `app.css` (`@layer app`, SoulWindow tokens only). `npm run dev` with
+  `App.tsx` (state, menu, transport, banners; settings saved on each change),
+  `Inspector.tsx`, `Queue.tsx`, `StatusBar.tsx`, `settings.ts` (the settings' shape,
+  defaults and choices, and the `start_job` request they make), `api.ts` (command and
+  event types; keep them in step with the Rust structs), `app.css` (`@layer app`, SoulWindow tokens only). `npm run dev` with
   `npm run tauri dev`; `src-tauri` embeds `dist/`, so `npm run build` comes before cargo.
 - `converter/` (uv project): `convert.py base|voice|selftest` exports HuBERT, RMVPE and
   voices with the repo's own torch modules and checks each against torch;
