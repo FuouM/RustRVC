@@ -28,25 +28,10 @@ impl Kaiser {
 pub fn resampy(x: &[f32], from: u32, to: u32, filter: Kaiser) -> Vec<f32> {
     let ratio = to as f64 / from as f64;
     let table = KaiserTable::new(filter, ratio);
-    resampy_with_table(x, ratio, &table, true)
-}
-
-/// resampy 0.2.2 `resample` for multiple channels sharing one [`KaiserTable`].
-pub fn resampy_channels(channels: &[&[f32]], from: u32, to: u32, filter: Kaiser) -> Vec<Vec<f32>> {
-    let ratio = to as f64 / from as f64;
-    let table = &KaiserTable::new(filter, ratio);
-    std::thread::scope(|s| {
-        let jobs: Vec<_> = channels.iter().map(|&c| s.spawn(move || resampy_with_table(c, ratio, table, channels.len() == 1))).collect();
-        jobs.into_iter().map(|j| j.join().expect("resample thread")).collect()
-    })
-}
-
-fn resampy_with_table(x: &[f32], ratio: f64, table: &KaiserTable, full_threads: bool) -> Vec<f32> {
     // resampy produces int(len * ratio) samples; librosa's fix_length pads to the ceiling.
     let produced = (x.len() as f64 * ratio) as usize;
     let mut y = vec![0.0; (x.len() as f64 * ratio).ceil() as usize];
-    let max_threads = if full_threads { (cpu_threads() / 2).max(1) } else { (cpu_threads() / 4).max(1) };
-    table.apply(x, &mut y[..produced], ratio, max_threads);
+    table.apply(x, &mut y[..produced], ratio, (cpu_threads() / 2).max(1));
     y
 }
 

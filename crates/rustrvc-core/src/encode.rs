@@ -1,5 +1,6 @@
 //! Output files: WAV (PCM 16/24, 32-bit float), FLAC (16/24) and MP3 (LAME).
-//! Integer formats clip at full scale. Ported from Sabitori (`sabitori-core/src/encode.rs`, same author).
+//! Integer formats clip at full scale. Ported from Sabitori (`sabitori-core/src/encode.rs`, same author),
+//! kept to the one channel RVC writes.
 
 use std::{
     fs::File,
@@ -8,7 +9,7 @@ use std::{
     str::FromStr,
 };
 
-use anyhow::{Context, Result, anyhow, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,16 +53,6 @@ impl OutputFormat {
             OutputFormat::Mp3 { kbps } => bail!("unsupported MP3 bitrate {kbps} kbps"),
         }
     }
-
-    /// The integer depth of this format: FLAC keeps the WAV's sample width, MP3 is made
-    /// from 16-bit PCM; `None` = 32-bit float.
-    pub fn pcm_bits(self) -> Option<u16> {
-        match self {
-            OutputFormat::Wav { bits: 32 } => None,
-            OutputFormat::Wav { bits } | OutputFormat::Flac { bits } => Some(bits),
-            OutputFormat::Mp3 { .. } => Some(16),
-        }
-    }
 }
 
 impl FromStr for OutputFormat {
@@ -94,92 +85,45 @@ fn to_int(v: f32, bits: u16) -> i32 {
     scaled >> (32 - bits)
 }
 
-/// One channel (RVC's output is mono).
+/// Writes mono `audio` (RVC's output) at `sample_rate`.
 pub fn write_mono(path: &Path, audio: &[f32], sample_rate: u32, format: OutputFormat) -> Result<()> {
-    write_channels(path, &[audio], sample_rate, format)
-}
-
-/// `channels`: one or two, of equal length.
-pub fn write_channels(path: &Path, channels: &[&[f32]], sample_rate: u32, format: OutputFormat) -> Result<()> {
-    ensure!(matches!(channels.len(), 1 | 2), "{} channels; RustRVC writes mono or stereo", channels.len());
-    ensure!(channels.iter().all(|c| c.len() == channels[0].len()), "channels differ in length");
     match format.validate()? {
-        OutputFormat::Wav { bits } => write_wav(path, channels, sample_rate, bits),
-        OutputFormat::Flac { bits } => write_flac(path, channels, sample_rate, bits),
-        OutputFormat::Mp3 { kbps } => write_mp3(path, channels, sample_rate, kbps),
+        OutputFormat::Wav { bits } => write_wav(path, audio, sample_rate, bits),
+        OutputFormat::Flac { bits } => write_flac(path, audio, sample_rate, bits),
+        OutputFormat::Mp3 { kbps } => write_mp3(path, audio, sample_rate, kbps),
     }
     .with_context(|| format!("writing {}", path.display()))
 }
 
-/// Interleaved frames of `channels`.
-fn frames<'a>(channels: &'a [&'a [f32]]) -> impl Iterator<Item = f32> + 'a {
-    (0..channels[0].len()).flat_map(move |i| channels.iter().map(move |c| c[i]))
-}
-
-/// Canonical RIFF/WAVE: PCM (format 1) for 16/24 bits, IEEE float (format 3) for 32.
-fn write_wav(path: &Path, channels: &[&[f32]], sample_rate: u32, bits: u16) -> Result<()> {
+/// Canonical RIFF/WAVE, one channel: PCM (format 1) for 16/24 bits, IEEE float (format 3) for 32.
+fn write_wav(path: &Path, audio: &[f32], sample_rate: u32, bits: u16) -> Result<()> {
     let bytes = (bits / 8) as usize;
-    let n_ch = channels.len();
-    let n_frames = channels[0].len();
-    let data_len = n_frames * n_ch * bytes;
-    let data_len32 = u32::try_from(data_len).context("WAV is limited to 4 GB of samples")?;
+    let data_len32 = u32::try_from(audio.len() * bytes).context("WAV is limited to 4 GB of samples")?;
     let mut header = [0u8; 44];
     header[0..4].copy_from_slice(b"RIFF");
     header[4..8].copy_from_slice(&(36 + data_len32).to_le_bytes());
     header[8..16].copy_from_slice(b"WAVEfmt ");
     header[16..20].copy_from_slice(&16u32.to_le_bytes());
     header[20..22].copy_from_slice(&(if bits == 32 { 3u16 } else { 1u16 }).to_le_bytes());
-    header[22..24].copy_from_slice(&(n_ch as u16).to_le_bytes());
+    header[22..24].copy_from_slice(&1u16.to_le_bytes());
     header[24..28].copy_from_slice(&sample_rate.to_le_bytes());
-    header[28..32].copy_from_slice(&(sample_rate * (n_ch * bytes) as u32).to_le_bytes());
-    header[32..34].copy_from_slice(&((n_ch * bytes) as u16).to_le_bytes());
+    header[28..32].copy_from_slice(&(sample_rate * bytes as u32).to_le_bytes());
+    header[32..34].copy_from_slice(&(bytes as u16).to_le_bytes());
     header[34..36].copy_from_slice(&bits.to_le_bytes());
     header[36..40].copy_from_slice(b"data");
     header[40..44].copy_from_slice(&data_len32.to_le_bytes());
 
     let mut out = BufWriter::with_capacity(256 * 1024, File::create(path)?);
     out.write_all(&header)?;
-
-    const BLOCK: usize = 4096;
-    let mut buf = Vec::with_capacity(BLOCK * n_ch * bytes);
-    for start in (0..n_frames).step_by(BLOCK) {
-        let end = (start + BLOCK).min(n_frames);
+    let mut buf = Vec::with_capacity(4096 * bytes);
+    for block in audio.chunks(4096) {
         buf.clear();
-        match (bits, channels) {
-            (32, [c0]) => {
-                for &v in &c0[start..end] {
-                    buf.extend_from_slice(&v.to_le_bytes());
-                }
+        for &v in block {
+            match bits {
+                32 => buf.extend_from_slice(&v.to_le_bytes()),
+                24 => buf.extend_from_slice(&to_int(v, 24).to_le_bytes()[..3]),
+                _ => buf.extend_from_slice(&(to_int(v, 16) as i16).to_le_bytes()),
             }
-            (32, [c0, c1]) => {
-                for (&l, &r) in c0[start..end].iter().zip(&c1[start..end]) {
-                    buf.extend_from_slice(&l.to_le_bytes());
-                    buf.extend_from_slice(&r.to_le_bytes());
-                }
-            }
-            (24, [c0]) => {
-                for &v in &c0[start..end] {
-                    buf.extend_from_slice(&to_int(v, 24).to_le_bytes()[..3]);
-                }
-            }
-            (24, [c0, c1]) => {
-                for (&l, &r) in c0[start..end].iter().zip(&c1[start..end]) {
-                    buf.extend_from_slice(&to_int(l, 24).to_le_bytes()[..3]);
-                    buf.extend_from_slice(&to_int(r, 24).to_le_bytes()[..3]);
-                }
-            }
-            (_, [c0]) => {
-                for &v in &c0[start..end] {
-                    buf.extend_from_slice(&(to_int(v, 16) as i16).to_le_bytes());
-                }
-            }
-            (_, [c0, c1]) => {
-                for (&l, &r) in c0[start..end].iter().zip(&c1[start..end]) {
-                    buf.extend_from_slice(&(to_int(l, 16) as i16).to_le_bytes());
-                    buf.extend_from_slice(&(to_int(r, 16) as i16).to_le_bytes());
-                }
-            }
-            _ => unreachable!("checked in write_channels"),
         }
         out.write_all(&buf)?;
     }
@@ -187,11 +131,11 @@ fn write_wav(path: &Path, channels: &[&[f32]], sample_rate: u32, bits: u16) -> R
     Ok(())
 }
 
-fn write_flac(path: &Path, channels: &[&[f32]], sample_rate: u32, bits: u16) -> Result<()> {
+fn write_flac(path: &Path, audio: &[f32], sample_rate: u32, bits: u16) -> Result<()> {
     use flacenc::{component::BitRepr, error::Verify};
-    let samples: Vec<i32> = frames(channels).map(|v| to_int(v, bits)).collect();
+    let samples: Vec<i32> = audio.iter().map(|&v| to_int(v, bits)).collect();
     let config = flacenc::config::Encoder::default().into_verified().map_err(|(_, e)| anyhow!("FLAC config: {e:?}"))?;
-    let source = flacenc::source::MemSource::from_samples(&samples, channels.len(), bits as usize, sample_rate as usize);
+    let source = flacenc::source::MemSource::from_samples(&samples, 1, bits as usize, sample_rate as usize);
     let stream = flacenc::encode_with_fixed_block_size(&config, source, config.block_size).map_err(|e| anyhow!("FLAC encoding: {e:?}"))?;
     let mut sink = flacenc::bitsink::ByteSink::new();
     stream.write(&mut sink).map_err(|e| anyhow!("FLAC encoding: {e:?}"))?;
@@ -214,10 +158,10 @@ fn mp3_bitrate(kbps: u16) -> Option<mp3lame_encoder::Bitrate> {
     })
 }
 
-fn write_mp3(path: &Path, channels: &[&[f32]], sample_rate: u32, kbps: u16) -> Result<()> {
-    use mp3lame_encoder::{Builder, DualPcm, FlushNoGap, MonoPcm, Quality};
+fn write_mp3(path: &Path, audio: &[f32], sample_rate: u32, kbps: u16) -> Result<()> {
+    use mp3lame_encoder::{Builder, FlushNoGap, MonoPcm, Quality};
     let mut b = Builder::new().context("creating LAME encoder")?;
-    b.set_num_channels(channels.len() as u8).map_err(|e| anyhow!("LAME: {e:?}"))?;
+    b.set_num_channels(1).map_err(|e| anyhow!("LAME: {e:?}"))?;
     b.set_sample_rate(sample_rate).map_err(|e| anyhow!("LAME: {e:?}"))?;
     b.set_brate(mp3_bitrate(kbps).context("bitrate")?).map_err(|e| anyhow!("LAME: {e:?}"))?;
     // LAME's own default (q3), which ffmpeg's libmp3lame uses.
@@ -226,20 +170,13 @@ fn write_mp3(path: &Path, channels: &[&[f32]], sample_rate: u32, kbps: u16) -> R
 
     let mut file = BufWriter::new(File::create(path)?);
     const BLOCK: usize = 1152 * 64;
-    let mut pcm: Vec<Vec<i16>> = vec![Vec::with_capacity(BLOCK); channels.len()];
+    let mut pcm: Vec<i16> = Vec::with_capacity(BLOCK);
     let mut out = Vec::with_capacity(mp3lame_encoder::max_required_buffer_size(BLOCK));
-    for start in (0..channels[0].len()).step_by(BLOCK) {
-        for (dst, src) in pcm.iter_mut().zip(channels) {
-            dst.clear();
-            dst.extend(src[start..(start + BLOCK).min(src.len())].iter().map(|&v| to_int(v, 16) as i16));
-        }
+    for block in audio.chunks(BLOCK) {
+        pcm.clear();
+        pcm.extend(block.iter().map(|&v| to_int(v, 16) as i16));
         out.clear();
-        let n = match pcm.as_slice() {
-            [m] => enc.encode(MonoPcm(m), out.spare_capacity_mut()),
-            [l, r] => enc.encode(DualPcm { left: l, right: r }, out.spare_capacity_mut()),
-            _ => unreachable!("checked in write_channels"),
-        }
-        .map_err(|e| anyhow!("LAME: {e:?}"))?;
+        let n = enc.encode(MonoPcm(&pcm), out.spare_capacity_mut()).map_err(|e| anyhow!("LAME: {e:?}"))?;
         // SAFETY: LAME initialised `n` bytes of the spare capacity.
         unsafe { out.set_len(n) };
         file.write_all(&out)?;
@@ -269,22 +206,18 @@ mod tests {
     fn streaming_wav_matches_expected_bytes() {
         let dir = std::env::temp_dir().join(format!("rustrvc_wav_test_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let l: Vec<f32> = (0..5000).map(|i| ((i * 7919) % 1000) as f32 / 1000.0 - 0.5).collect();
-        let r: Vec<f32> = (0..5000).map(|i| ((i * 6271) % 1000) as f32 / 1000.0 - 0.5).collect();
+        let x: Vec<f32> = (0..5000).map(|i| ((i * 7919) % 1000) as f32 / 1000.0 - 0.5).collect();
         for bits in [16u16, 24, 32] {
-            for mono in [true, false] {
-                let path = dir.join(format!("t_{bits}_{mono}.wav"));
-                let chs: Vec<&[f32]> = if mono { vec![&l] } else { vec![&l, &r] };
-                write_channels(&path, &chs, 44_100, OutputFormat::Wav { bits }).unwrap();
-                let got = std::fs::read(&path).unwrap();
-                let bytes = (bits / 8) as usize;
-                let data_len = l.len() * chs.len() * bytes;
-                assert_eq!(got.len(), 44 + data_len);
-                assert_eq!(&got[0..4], b"RIFF");
-                assert_eq!(&got[8..16], b"WAVEfmt ");
-                assert_eq!(&got[36..40], b"data");
-                assert_eq!(u32::from_le_bytes(got[40..44].try_into().unwrap()) as usize, data_len);
-            }
+            let path = dir.join(format!("t_{bits}.wav"));
+            write_mono(&path, &x, 44_100, OutputFormat::Wav { bits }).unwrap();
+            let got = std::fs::read(&path).unwrap();
+            let data_len = x.len() * (bits / 8) as usize;
+            assert_eq!(got.len(), 44 + data_len);
+            assert_eq!(&got[0..4], b"RIFF");
+            assert_eq!(&got[8..16], b"WAVEfmt ");
+            assert_eq!(u16::from_le_bytes(got[22..24].try_into().unwrap()), 1, "one channel");
+            assert_eq!(&got[36..40], b"data");
+            assert_eq!(u32::from_le_bytes(got[40..44].try_into().unwrap()) as usize, data_len);
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

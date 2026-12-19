@@ -3047,7 +3047,6 @@ dependencies = [
  "anyhow",
  "clap",
  "rustrvc-core",
- "serde",
  "serde_json",
  "yojin",
 ]

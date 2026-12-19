@@ -94,7 +94,7 @@ struct ModelsInfo {
     voices: Vec<VoiceInfo>,
 }
 
-#[derive(Serialize)]
+#[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct VoiceInfo {
     dir: PathBuf,
@@ -128,14 +128,8 @@ impl VoiceInfo {
             Err(e) => VoiceInfo {
                 name: dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
                 dir,
-                version: None,
-                f0: false,
-                sample_rate: 0,
-                speakers: 0,
-                speaker_info: Vec::new(),
-                default_speaker: 0,
-                index: None,
                 error: Some(format!("{e:#}")),
+                ..Default::default()
             },
         }
     }
