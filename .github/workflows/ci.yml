@@ -1,0 +1,57 @@
+name: CI
+
+# The Rust rewrite's checks: formatting, clippy and tests (no GPU, no model weights).
+#
+# Build caches: GitHub only lets a run restore caches saved on its own ref or on the default branch, so pull
+# requests save nothing and restore main's cache, which every push to main refreshes (Sabitori keeps its cache
+# the same way).
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Tests only need pass/fail; line tables make every test binary slow to link.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
+jobs:
+  lint:
+    name: fmt and clippy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: ci-lint
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+
+  test:
+    name: test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: ci-test
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo test --workspace

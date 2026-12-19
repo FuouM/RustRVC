@@ -1,0 +1,26 @@
+# Rust rewrite: build output
+/target
+/dist
+/node_modules
+/src-tauri/gen
+/release
+
+# Local models (rustrvc-cli and the app read models/ next to the executable, or RUSTRVC_MODELS_DIR)
+/models
+
+# ONNX Runtime binaries (yojin's download_ort.ps1 -Dest .)
+/onnxruntime.dll
+/DirectML.dll
+/onnxruntime_providers_webgpu.dll
+/dxcompiler.dll
+/vulkan-1.dll
+/runtime-licenses
+/libonnxruntime.so*
+
+# Python (reference implementation and converter)
+__pycache__/
+.venv/
+
+# rustfmt backups, MSVC debug info
+**/*.rs.bk
+*.pdb
