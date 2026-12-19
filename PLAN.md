@@ -49,6 +49,9 @@ fixtures and the converter read from it.
    retrieval index with faiss' k-means and IVF-Flat writer), then the synthesiser,
    discriminators and losses on [burn](https://burn.dev) (CUDA, Vulkan/DX12/Metal
    through wgpu, CPU), then the training loop, checkpoints and the voice export.
+   Checked on CPU against PyTorch and with a full-size v2 40k run; not yet trained on
+   a GPU or on real recordings. Left: fp16/autocast, multi-speaker manifests,
+   `trained_*.index`, building the ONNX voice in Rust (so `convert.py voice` can go).
 8. **Separation and VST.** Source separation is Sabitori's job (shared yojin);
    `RVCRealtimeVST`'s Python worker is replaced by the Rust realtime engine.
 

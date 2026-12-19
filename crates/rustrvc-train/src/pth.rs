@@ -54,6 +54,7 @@ pub enum Value {
     Float(f64),
     Str(String),
     List(Vec<Value>),
+    Tuple(Vec<Value>),
     /// A plain `dict` with string keys, in this order.
     Dict(Vec<(String, Value)>),
     /// A `collections.OrderedDict` (what `state_dict()` returns).
@@ -190,6 +191,10 @@ impl Pickler {
                     items.iter().for_each(|i| self.value(i));
                     self.out.push(op::APPENDS);
                 }
+            }
+            Value::Tuple(items) => {
+                let items = items.clone();
+                self.tuple(|p| items.iter().for_each(|i| p.value(i)));
             }
             Value::Dict(entries) => {
                 self.out.push(op::EMPTY_DICT);

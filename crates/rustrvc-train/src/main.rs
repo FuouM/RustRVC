@@ -1,5 +1,6 @@
 //! `rustrvc-train`: RVC training from the command line, step by step as the WebUI's
-//! training tab runs it: `preprocess`, `extract`, `filelist`, `index`. Progress goes to
+//! training tab runs it: `preprocess`, `extract`, `filelist`, `train`, `index`, and
+//! `export` for a small model from any checkpoint. Progress goes to
 //! stderr; `--json` prints one JSON document to stdout; failures exit non-zero.
 
 use std::{
@@ -8,7 +9,8 @@ use std::{
     time::Instant,
 };
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
+use burn::tensor::Device;
 use clap::{Args, Parser, Subcommand};
 use rustrvc_core::{
     catalog::{self, Version},
@@ -17,7 +19,8 @@ use rustrvc_core::{
 use rustrvc_train::{
     config::{Config, Rate},
     experiment::Experiment,
-    extract, filelist, preprocess, retrieval,
+    export, extract, filelist, preprocess, retrieval,
+    trainer::{self, Event},
 };
 use serde_json::json;
 use yojin::runtime::Backend;
@@ -42,6 +45,10 @@ enum Cmd {
     Filelist(FilelistArgs),
     /// Train the retrieval index from the features (`train/train_index.py`).
     Index(IndexArgs),
+    /// Train the voice (`train/train.py`); resumes from the newest G_/D_ checkpoints.
+    Train(Box<TrainArgs>),
+    /// Write an RVC small model from a G_*.pth checkpoint (`extract_small_model`).
+    Export(ExportArgs),
 }
 
 #[derive(Args)]
@@ -119,6 +126,61 @@ struct IndexArgs {
     seed: u64,
 }
 
+#[derive(Args)]
+struct TrainArgs {
+    #[command(flatten)]
+    exp: ExpArgs,
+    #[arg(long)]
+    sr: Rate,
+    #[arg(long)]
+    version: Version,
+    #[arg(long)]
+    no_f0: bool,
+    /// Train up to this epoch.
+    #[arg(long, default_value_t = 20)]
+    epochs: usize,
+    /// Save checkpoints every this many epochs.
+    #[arg(long, default_value_t = 5)]
+    save_every: usize,
+    #[arg(long, default_value_t = 4)]
+    batch_size: usize,
+    /// Pretrained generator (f0G40k.pth etc.).
+    #[arg(long)]
+    pretrained_g: Option<PathBuf>,
+    /// Pretrained discriminator (f0D40k.pth etc.).
+    #[arg(long)]
+    pretrained_d: Option<PathBuf>,
+    /// Keep only the newest checkpoint pair.
+    #[arg(long)]
+    latest_only: bool,
+    /// Write a small model at every save too.
+    #[arg(long)]
+    save_weights: bool,
+    /// cpu, cuda[:N] (with the cuda feature) or wgpu[:N] (with the wgpu feature).
+    #[arg(long, default_value = "cpu")]
+    device: String,
+    #[arg(long, default_value_t = 0)]
+    seed: u64,
+}
+
+#[derive(Args)]
+struct ExportArgs {
+    #[command(flatten)]
+    exp: ExpArgs,
+    /// The G_*.pth checkpoint.
+    #[arg(long)]
+    checkpoint: PathBuf,
+    /// Output .pth.
+    #[arg(long)]
+    output: PathBuf,
+    #[arg(long)]
+    sr: Rate,
+    #[arg(long)]
+    version: Version,
+    #[arg(long)]
+    no_f0: bool,
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let json = cli.json;
@@ -145,6 +207,8 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Extract(a) => run_extract(&a, json),
         Cmd::Filelist(a) => run_filelist(&a, json),
         Cmd::Index(a) => run_index(&a, json),
+        Cmd::Train(a) => run_train(&a, json),
+        Cmd::Export(a) => run_export(&a, json),
     }
 }
 
@@ -227,6 +291,76 @@ fn run_index(a: &IndexArgs, json: bool) -> Result<()> {
     );
     if json {
         println!("{}", json!({ "ok": true, "path": built.path, "frames": built.frames, "vectors": built.vectors, "lists": built.lists }));
+    }
+    Ok(())
+}
+
+/// The autodiff device `name` names.
+fn device(name: &str) -> Result<Device> {
+    let (kind, index) = match name.split_once(':') {
+        Some((k, i)) => (k, i.parse::<usize>().with_context(|| format!("device index in {name}"))?),
+        None => (name, 0),
+    };
+    let d = match kind {
+        "cpu" => Device::flex(),
+        #[cfg(feature = "cuda")]
+        "cuda" => Device::cuda(index),
+        #[cfg(feature = "wgpu")]
+        "wgpu" => Device::wgpu(burn::tensor::DeviceKind::DiscreteGpu(index)),
+        "cuda" | "wgpu" => bail!("this build has no {kind} backend; build rustrvc-train with --features {kind}"),
+        other => bail!("unknown device {other}; use cpu, cuda or wgpu"),
+    };
+    let _ = index;
+    Ok(d.autodiff())
+}
+
+fn run_train(a: &TrainArgs, json: bool) -> Result<()> {
+    let exp = Experiment::new(&a.exp.exp);
+    let opts = trainer::Options {
+        version: a.version,
+        rate: a.sr,
+        f0: !a.no_f0,
+        epochs: a.epochs,
+        save_every: a.save_every,
+        batch_size: a.batch_size,
+        pretrained_g: a.pretrained_g.clone(),
+        pretrained_d: a.pretrained_d.clone(),
+        latest_only: a.latest_only,
+        save_weights: a.save_weights,
+        seed: a.seed,
+    };
+    let device = device(&a.device)?;
+    let voice = trainer::train(&exp, &opts, &device, &mut |e| match e {
+        Event::Resumed { epoch, step } => eprintln!("resuming at epoch {epoch} (step {step})"),
+        Event::Pretrained { what, missing, unused } => {
+            eprintln!("pretrained {what} loaded ({missing} parameters missing, {unused} unused)")
+        }
+        Event::Log { epoch, step, batch, batches, lr, losses: l } => eprintln!(
+            "epoch {epoch} [{:.0}%] step {step} lr {lr:.3e}: disc {:.3} gen {:.3} fm {:.3} mel {:.3} kl {:.3}",
+            100.0 * batch as f64 / batches as f64,
+            l.discriminator,
+            l.generator,
+            l.fm,
+            l.mel,
+            l.kl
+        ),
+        Event::Epoch { epoch, seconds } => eprintln!("epoch {epoch} done in {seconds:.1} s"),
+        Event::Saved { path } => eprintln!("saved {}", path.display()),
+        Event::Finished { voice } => eprintln!("finished: {}", voice.display()),
+    })?;
+    if json {
+        println!("{}", json!({ "ok": true, "voice": voice }));
+    }
+    Ok(())
+}
+
+fn run_export(a: &ExportArgs, json: bool) -> Result<()> {
+    let exp = Experiment::new(&a.exp.exp);
+    let cfg = Config::read(&exp.config())?;
+    export::from_checkpoint(&a.checkpoint, &a.output, &cfg, a.sr, !a.no_f0, a.version, 0)?;
+    eprintln!("wrote {}", a.output.display());
+    if json {
+        println!("{}", json!({ "ok": true, "output": a.output }));
     }
     Ok(())
 }
