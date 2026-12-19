@@ -35,7 +35,9 @@ fn cents_mapping() -> [f64; RMVPE_BINS + 8] {
 pub fn rmvpe_decode(salience: &[f32], threshold: f32) -> Vec<f32> {
     let mapping = cents_mapping();
     salience
-        .chunks_exact(RMVPE_BINS)
+        .as_chunks::<RMVPE_BINS>()
+        .0
+        .iter()
         .map(|row| {
             // np.argmax: the first maximum.
             let (center, &peak) = row.iter().enumerate().fold((0, &row[0]), |best, (i, v)| if *v > *best.1 { (i, v) } else { best });

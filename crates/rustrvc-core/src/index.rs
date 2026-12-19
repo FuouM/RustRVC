@@ -63,12 +63,12 @@ impl<R: Read> Reader<R> {
     fn f32s(&mut self, n: usize) -> Result<Vec<f32>> {
         let mut raw = vec![0u8; n * 4];
         self.r.read_exact(&mut raw).context("the index file ends early")?;
-        Ok(raw.chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect())
+        Ok(raw.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect())
     }
     fn i64s(&mut self, n: usize) -> Result<Vec<i64>> {
         let mut raw = vec![0u8; n * 8];
         self.r.read_exact(&mut raw).context("the index file ends early")?;
-        Ok(raw.chunks_exact(8).map(|c| i64::from_le_bytes(c.try_into().unwrap())).collect())
+        Ok(raw.as_chunks::<8>().0.iter().map(|c| i64::from_le_bytes(*c)).collect())
     }
     fn skip(&mut self, n: usize) -> Result<()> {
         std::io::copy(&mut (&mut self.r).take(n as u64), &mut std::io::sink()).context("the index file ends early")?;

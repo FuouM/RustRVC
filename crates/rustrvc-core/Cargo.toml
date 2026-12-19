@@ -9,8 +9,10 @@ repository.workspace = true
 [dependencies]
 anyhow.workspace = true
 serde.workspace = true
-serde_json.workspace = true
 symphonia.workspace = true
 realfft.workspace = true
 flacenc.workspace = true
 mp3lame-encoder.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
