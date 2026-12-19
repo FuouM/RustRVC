@@ -20,7 +20,8 @@ fixtures and the converter read from it.
 | Pitch | RMVPE first (the WebUI's default and best). PM (Praat autocorrelation) and FCPE later. |
 | Retrieval | `added_*.index` (faiss IVF-Flat) read natively in Rust (`index.rs`); no faiss, no conversion. |
 | Voices | A voice's `.pth` is exported to ONNX by the converter (random noise as inputs, so runs are seeded and reproducible). Later: substitute `.pth` weights into a shared template graph in Rust, so importing a voice needs no Python. |
-| CLI | `rustrvc-cli`: the scriptable surface (`convert`, `models`, `index-info`, `probe`), JSON output, non-zero exit on failure. Mirrors `infer/cli.py`'s flags. |
+| CLI | `rustrvc-cli`: the scriptable surface (`convert`, `voices`, `speakers`, `index-info`, `devices`, `models-dir`), `--json`, non-zero exit on failure. `convert` mirrors `infer/cli.py`'s flags. |
+| GPU safety | yojin's ledger in `<models>/.gpu-safety.json`. Voices are the user's own exports, so GPU sessions use `Policy::Prove`: a graph's first run on a GPU records its proof; a lost device still locks GPU work until it is cleared. |
 | UI | Tauri v2 + Solid 2 + `soulwindow` (pinned tag), like Sabitori. |
 | Portable | Models folder next to the executable (`models/`), or `RUSTRVC_MODELS_DIR`; settings next to the executable. Nothing in per-user folders. |
 
@@ -49,6 +50,19 @@ fixtures and the converter read from it.
    and largest step; until then `train/` stays the trainer.
 8. **Separation and VST.** Source separation is Sabitori's job (shared yojin);
    `RVCRealtimeVST`'s Python worker is replaced by the Rust realtime engine.
+
+## Checks so far (no GPU)
+
+- Converter, random weights in the WebUI's formats (`convert.py selftest`): ONNX Runtime
+  CPU vs torch, HuBERT v1/v2 118–119 dB, RMVPE 142 dB, voices (v1 40k, v2 48k, with
+  and without pitch) 119–129 dB, at lengths other than the traced one.
+- End to end, `rustrvc-cli convert` (ONNX Runtime CPU) vs the WebUI's own
+  `Pipeline.pipeline` (torch CPU) on the same random networks and noise
+  (`converter/golden.py`): same length, 72–79 dB SNR against the WebUI's int16 output
+  (7 s clips, v2 48k with pitch and v1 40k without; a 96 s clip cut in 3 pieces, v1 40k
+  with pitch, index rate 0.5, protect 0.2).
+- Not yet: real voices by ear, DirectML and WebGPU (RMVPE's GRU may need the RNN
+  unrolling Sabitori does for the WebGPU EP).
 
 ## Reference facts
 

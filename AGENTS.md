@@ -12,6 +12,18 @@ reference facts. The Python code (`infer/`, `train/`, `webui.py`, `realtime_gui.
   interpolation, `change_rms`), `mel` (RMVPE's log-mel), `f0` (RMVPE decode, unvoiced
   fill, key shift, coarse pitch), `index` (faiss IVF-Flat reader, search, retrieval
   blend), `segment` (long-audio cut points and pieces).
+- `crates/rustrvc-core`, the engine side: `catalog` (models folder, `base.json` and
+  `voice.json` manifests, settings path), `noise` (the synthesiser's seeded noise,
+  counter-based so Python can rebuild it), `engine` (yojin sessions for HuBERT, RMVPE and
+  one voice; `Engine::convert` is `Pipeline.pipeline`).
+- `crates/rustrvc-cli`: `rustrvc-cli`, the scriptable surface; `convert` mirrors
+  `infer/cli.py`. The ONNX Runtime libraries come from yojin's `download_ort.ps1 -Dest .`
+  (or `download_ort.sh .`) and are staged next to the executables when present;
+  `RUSTRVC_RUNTIME_DIR` points elsewhere.
+- `converter/` (uv project): `convert.py base|voice|selftest` exports HuBERT, RMVPE and
+  voices with the repo's own torch modules and checks each against torch;
+  `rvc_onnx.py` holds the export forms (traceable relative attention, noise as inputs);
+  `golden.py` runs the WebUI's `Pipeline.pipeline` against a `rustrvc-cli` output.
 - `crates/rustrvc-core/tests/reference.rs`: parity with the Python pipeline's libraries;
   fixtures from `tests/fixtures/make_fixtures.py` (seeded; rerun it when a fixture's
   inputs change and commit `reference.json` and `rvc_ivf_flat.index`).
@@ -24,6 +36,9 @@ reference facts. The Python code (`infer/`, `train/`, `webui.py`, `realtime_gui.
   checked against that library's output in `tests/reference.rs`, not only against
   hand-made values.
 - No machine-specific paths in repo files; nothing written to per-user folders.
+- A change to the converter's export forms must keep `convert.py selftest` passing and
+  `golden.py` at the levels PLAN.md records; a manifest change bumps its format and the
+  Rust side's `*_FORMATS`.
 - Verify before every commit: `cargo fmt --all --check`, `cargo clippy --workspace
-  --all-targets -- -D warnings`, `cargo test --workspace`.
+  --all-targets -- -D warnings`, `cargo test --workspace`, `uvx ruff check converter`.
 - Code changes go to `main` through pull requests.

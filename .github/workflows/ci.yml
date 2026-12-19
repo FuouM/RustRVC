@@ -39,6 +39,9 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
+      - uses: astral-sh/setup-uv@v6
+      - name: ruff (converter)
+        run: uvx ruff check converter
 
   test:
     name: test (${{ matrix.os }})
