@@ -2,10 +2,13 @@
 //! retrieval and (with the ONNX models) the conversion itself. No UI, no Python.
 
 pub mod audio;
+pub mod catalog;
 pub mod dsp;
 pub mod encode;
+pub mod engine;
 pub mod f0;
 pub mod index;
 pub mod mel;
+pub mod noise;
 pub mod resample;
 pub mod segment;
