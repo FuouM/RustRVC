@@ -40,7 +40,10 @@ reference facts. The Python code (`infer/`, `train/`, `webui.py`, `realtime_gui.
   optimiser beside them as burn's `.optim`, resume, pretrained weights), `export`
   (`savee`: the f16 small model that `converter/convert.py voice` takes). Binary
   `rustrvc-train` (`preprocess`, `extract`, `filelist`, `index`, `train`, `export`);
-  fixtures from
+  `rustrvc_train::device` parses `--device`. The model and training tests run on
+  `RUSTRVC_TEST_DEVICE` (default `cpu`): `RUSTRVC_TEST_DEVICE=wgpu cargo test -p
+  rustrvc-train --features wgpu` runs them on Vulkan, also on Mesa's software driver
+  (`mesa-vulkan-drivers`) where there is no GPU. Fixtures from
   `tests/fixtures/make_fixtures.py` and `make_model_fixtures.py` (run with the
   converter's environment; weights and inputs come from a shared formula, the JSON
   holds sampled outputs).

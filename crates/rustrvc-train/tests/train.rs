@@ -86,7 +86,7 @@ fn options() -> Options {
 }
 
 fn run(exp: &Experiment, opts: &Options) -> (PathBuf, Vec<Event>) {
-    let device = Device::flex().autodiff();
+    let device = test_device().autodiff();
     let mut events = Vec::new();
     let voice = trainer::train(exp, opts, &device, &mut |e| events.push(e)).unwrap();
     (voice, events)
@@ -134,4 +134,10 @@ fn latest_checkpoint_reads_the_digits() {
     assert_eq!(trainer::latest_checkpoint(&dir, "G_").unwrap().file_name().unwrap(), "G_2333333.pth");
     assert_eq!(trainer::latest_checkpoint(&dir, "D_").unwrap().file_name().unwrap(), "D_5.pth");
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// `RUSTRVC_TEST_DEVICE` (`cpu` by default; `wgpu` with `--features wgpu`), so the same
+/// checks run on a GPU backend.
+fn test_device() -> Device {
+    rustrvc_train::device(&std::env::var("RUSTRVC_TEST_DEVICE").unwrap_or_else(|_| "cpu".into())).unwrap()
 }

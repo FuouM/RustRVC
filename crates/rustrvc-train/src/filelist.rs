@@ -14,6 +14,7 @@ use rustrvc_core::{
     catalog::Version,
     encode::{self, OutputFormat},
     engine::Extractor,
+    noise::Rng,
 };
 
 use crate::{
@@ -146,18 +147,8 @@ pub fn build(exp: &Experiment, version: Version, f0: bool, speaker: i64, mute: &
         .collect();
     list.push(mute.clone());
     list.push(mute.clone());
-    shuffle(&mut list, seed);
+    Rng::new(seed).shuffle(&mut list);
     Ok(list)
-}
-
-/// Fisher–Yates with a splitmix64 stream.
-pub fn shuffle<T>(v: &mut [T], seed: u64) {
-    let mut state = seed;
-    for i in (1..v.len()).rev() {
-        state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let j = (rustrvc_core::noise::splitmix64(state) % (i as u64 + 1)) as usize;
-        v.swap(i, j);
-    }
 }
 
 /// Writes `filelist.txt`, one entry per line.
@@ -188,15 +179,5 @@ mod tests {
         assert_eq!(Entry::parse(&e.line(), true).unwrap(), e);
         let n = Entry { pitch: None, ..e };
         assert_eq!(Entry::parse(&n.line(), false).unwrap(), n);
-    }
-
-    #[test]
-    fn shuffle_is_a_permutation() {
-        let mut v: Vec<u32> = (0..50).collect();
-        shuffle(&mut v, 9);
-        let mut s = v.clone();
-        s.sort();
-        assert_eq!(s, (0..50).collect::<Vec<_>>());
-        assert_ne!(v, s);
     }
 }
