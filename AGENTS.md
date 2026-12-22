@@ -29,8 +29,16 @@ reference facts. The Python code (`infer/`, `train/`, `webui.py`, `realtime_gui.
   (pitch and HuBERT features through `rustrvc_core::engine::Extractor`, the conversion
   networks), `filelist` (`filelist.txt`, `config.json` from `config`, the silent `mute`
   clip), `retrieval` (`train_index.py`, on `rustrvc_core::index` + `kmeans`), `npy`.
-  Binary `rustrvc-train` (`preprocess`, `extract`, `filelist`, `index`); fixtures from
-  `tests/fixtures/make_fixtures.py` (run with the converter's environment).
+  `model`: the synthesiser and the multi-period discriminator on burn (devices chosen
+  at run time: CPU always, `cuda`/`wgpu` features), field names = PyTorch's so
+  `model::weights` maps a `state_dict` (flow couplings 0/2/4/6, `discriminators.0` the
+  scale one); randomness passed in (`TrainNoise`); `model::mel` (spectrogram, Slaney
+  filters, the differentiable mel), `model::loss`. `pth`: reads state dicts (burn's
+  PyTorch reader) and writes `torch.save`'s zip/pickle. Binary `rustrvc-train`
+  (`preprocess`, `extract`, `filelist`, `index`); fixtures from
+  `tests/fixtures/make_fixtures.py` and `make_model_fixtures.py` (run with the
+  converter's environment; weights and inputs come from a shared formula, the JSON
+  holds sampled outputs).
 - `src-tauri` (crate `rustrvc`): the Tauri app's commands (`lib.rs`; they return
   `error::CmdResult`, a string for the UI, and run file and model work through
   `error::blocking`), the conversion

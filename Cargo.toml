@@ -16,6 +16,8 @@ rustrvc-core = { path = "crates/rustrvc-core" }
 yojin = { git = "https://github.com/FuouM/yojin", tag = "v0.1.5" }
 yojin-build = { git = "https://github.com/FuouM/yojin", tag = "v0.1.5" }
 anyhow = "1"
+# Training runtime: devices chosen at run time (CPU always; CUDA and wgpu through rustrvc-train's features).
+burn = { version = "0.22.1", default-features = false, features = ["std", "autodiff", "optim", "flex", "simd", "rayon"] }
 clap = { version = "4", features = ["derive"] }
 # api-24 = ORT 1.24: plugin execution providers (the WebGPU EP ships as one). Same pin as yojin.
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "directml", "api-24"] }
@@ -24,6 +26,10 @@ serde_json = "1"
 # Audio I/O and DSP
 symphonia = { version = "0.5", default-features = false, features = ["aac", "alac", "flac", "isomp4", "mp3", "ogg", "pcm", "vorbis", "wav", "aiff"] }
 realfft = "3"
+# PyTorch checkpoints: reading (burn's reader) and writing (zip, stored entries).
+pytorch-reader = "0.22.1"
+half = "2"
+zip = { version = "9", default-features = false }
 flacenc = "0.4"
 mp3lame-encoder = "0.2"
 
