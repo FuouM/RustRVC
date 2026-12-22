@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 use anyhow::{Result, bail};
 use burn::{
-    module::{Module, ModuleMapper, ModuleVisitor, Param},
+    module::{Module, ModuleMapper, ModuleVisitor, Param, ParamId},
     prelude::*,
 };
 
@@ -162,6 +162,31 @@ pub fn load<M: Module>(module: M, source: &StateDict) -> Result<(M, LoadReport)>
     let missing = names.iter().filter(|n| !l.loaded.contains(n)).cloned().collect();
     let unused = source.keys().filter(|k| !names.contains(k)).cloned().collect();
     Ok((module, LoadReport { missing, unused }))
+}
+
+struct StableIds {
+    path: Path,
+    salt: u64,
+}
+
+impl ModuleMapper for StableIds {
+    fn enter_module(&mut self, name: &str, _: &str) {
+        self.path.enter(name);
+    }
+    fn exit_module(&mut self, _: &str, _: &str) {
+        self.path.exit();
+    }
+    fn map_float<const D: usize>(&mut self, param: Param<Tensor<D>>) -> Param<Tensor<D>> {
+        let (_, value, mapper) = param.consume();
+        let h = self.path.torch().bytes().fold(0xCBF2_9CE4_8422_2325u64 ^ self.salt, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01B3));
+        Param::from_mapped_value(ParamId::from(h), value, mapper)
+    }
+}
+
+/// Gives every parameter an id derived from its PyTorch name (and `salt`), so optimizer
+/// state saved by one run finds its parameters in the next.
+pub fn stable_ids<M: Module>(module: M, salt: u64) -> M {
+    module.map(&mut StableIds { path: Path::default(), salt })
 }
 
 #[cfg(test)]

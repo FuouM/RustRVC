@@ -34,8 +34,13 @@ reference facts. The Python code (`infer/`, `train/`, `webui.py`, `realtime_gui.
   `model::weights` maps a `state_dict` (flow couplings 0/2/4/6, `discriminators.0` the
   scale one); randomness passed in (`TrainNoise`); `model::mel` (spectrogram, Slaney
   filters, the differentiable mel), `model::loss`. `pth`: reads state dicts (burn's
-  PyTorch reader) and writes `torch.save`'s zip/pickle. Binary `rustrvc-train`
-  (`preprocess`, `extract`, `filelist`, `index`); fixtures from
+  PyTorch reader) and writes `torch.save`'s zip/pickle. `data` (`TextAudioLoaderMultiNSFsid`,
+  the bucket sampler, collate), `trainer` (`train/train.py`: AdamW, the exponential
+  learning rate, discriminator then generator step, `G_*.pth`/`D_*.pth` with the
+  optimiser beside them as burn's `.optim`, resume, pretrained weights), `export`
+  (`savee`: the f16 small model that `converter/convert.py voice` takes). Binary
+  `rustrvc-train` (`preprocess`, `extract`, `filelist`, `index`, `train`, `export`);
+  fixtures from
   `tests/fixtures/make_fixtures.py` and `make_model_fixtures.py` (run with the
   converter's environment; weights and inputs come from a shared formula, the JSON
   holds sampled outputs).

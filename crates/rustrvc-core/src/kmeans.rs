@@ -6,7 +6,7 @@
 //! scikit-learn seed their own generators, so the centroids differ from theirs while
 //! the index built on them is the same kind of index.
 
-use crate::noise::splitmix64;
+use crate::noise::Rng;
 
 /// faiss `ClusteringParameters` as `IndexIVF` uses them.
 #[derive(Debug, Clone, Copy)]
@@ -23,36 +23,6 @@ pub struct Clustering {
 impl Default for Clustering {
     fn default() -> Self {
         Self { iterations: 25, max_points_per_centroid: 256, seed: 1234 }
-    }
-}
-
-/// A small deterministic generator (splitmix64 over a counter).
-pub(crate) struct Rng(u64);
-
-impl Rng {
-    pub(crate) fn new(seed: u64) -> Self {
-        Self(seed)
-    }
-
-    pub(crate) fn next_u64(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        splitmix64(self.0)
-    }
-
-    /// Uniform in `0..n`.
-    pub(crate) fn below(&mut self, n: usize) -> usize {
-        (((self.next_u64() >> 11) as f64 / (1u64 << 53) as f64) * n as f64) as usize % n.max(1)
-    }
-
-    /// The first `take` entries of a random permutation of `0..n` (partial Fisher–Yates).
-    pub(crate) fn sample(&mut self, n: usize, take: usize) -> Vec<usize> {
-        let mut perm: Vec<usize> = (0..n).collect();
-        for i in 0..take.min(n) {
-            let j = i + self.below(n - i);
-            perm.swap(i, j);
-        }
-        perm.truncate(take.min(n));
-        perm
     }
 }
 
