@@ -20,6 +20,15 @@ reference facts. The Python code (`infer/`, `train/`, `webui.py`, `realtime_gui.
   `infer/cli.py`. The ONNX Runtime libraries come from yojin's `download_ort.ps1 -Dest .`
   (or `download_ort.sh .`) and are staged next to the executables when present;
   `RUSTRVC_RUNTIME_DIR` points elsewhere.
+- `src-tauri` (crate `rustrvc`): the Tauri app's commands (`lib.rs`), the conversion
+  queue and its worker thread (`job.rs`: one engine kept between jobs while its settings
+  and models folder stay the same; outputs `<input>_<voice>.<ext>`, never overwriting),
+  `settings.json` next to the executable (`settings.rs`, ported from Sabitori).
+- `src/`: Solid 2 + `soulwindow` (pinned tag) frontend in Sabitori's DAW layout:
+  `App.tsx` (menu, transport, inspector, status bar; settings saved on each change),
+  `Queue.tsx`, `api.ts` (command and event types; keep them in step with the Rust
+  structs), `app.css` (`@layer app`, SoulWindow tokens only). `npm run dev` with
+  `npm run tauri dev`; `src-tauri` embeds `dist/`, so `npm run build` comes before cargo.
 - `converter/` (uv project): `convert.py base|voice|selftest` exports HuBERT, RMVPE and
   voices with the repo's own torch modules and checks each against torch;
   `rvc_onnx.py` holds the export forms (traceable relative attention, noise as inputs);
@@ -39,6 +48,8 @@ reference facts. The Python code (`infer/`, `train/`, `webui.py`, `realtime_gui.
 - A change to the converter's export forms must keep `convert.py selftest` passing and
   `golden.py` at the levels PLAN.md records; a manifest change bumps its format and the
   Rust side's `*_FORMATS`.
-- Verify before every commit: `cargo fmt --all --check`, `cargo clippy --workspace
+- Solid 2 rules as in Sabitori: `createEffect` takes two functions, props are read as
+  values, no signal writes in an owned scope (event handlers, `onSettled`).
+- Verify before every commit: `npm run build`, `cargo fmt --all --check`, `cargo clippy --workspace
   --all-targets -- -D warnings`, `cargo test --workspace`, `uvx ruff check converter`.
 - Code changes go to `main` through pull requests.

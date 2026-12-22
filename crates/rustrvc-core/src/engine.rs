@@ -100,7 +100,7 @@ impl Options {
 }
 
 /// Where the sessions run.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct EngineConfig {
     pub backend: Backend,
