@@ -1,0 +1,18 @@
+[package]
+name = "rustrvc-core"
+description = "RustRVC engine: audio I/O, RVC DSP, feature retrieval and the conversion pipeline"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+symphonia.workspace = true
+realfft.workspace = true
+flacenc.workspace = true
+mp3lame-encoder.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
