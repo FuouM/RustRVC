@@ -8,7 +8,7 @@ use std::{
     time::Instant,
 };
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use rustrvc_core::{
     audio,
     catalog::{self, VoiceManifest},
@@ -21,11 +21,19 @@ use yojin::{guard::Stopper, runtime::Runtime};
 
 pub type ItemId = u64;
 
+/// What a running item is doing; the UI shows the name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum Stage {
+    Reading,
+    Pitch,
+    Converting,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum ItemState {
     Queued,
-    Running { stage: String, done: usize, total: usize },
+    Running { stage: Stage, done: usize, total: usize },
     Done { output: PathBuf, seconds: f64 },
     Failed { error: String },
     Cancelled,
@@ -67,6 +75,23 @@ pub struct StartJob {
     pub only: Option<Vec<ItemId>>,
 }
 
+impl StartJob {
+    /// Whether this job runs `item` when it is queued.
+    fn takes(&self, item: &Item) -> bool {
+        self.only.as_ref().is_none_or(|o| o.contains(&item.id))
+    }
+}
+
+impl Item {
+    fn is_queued(&self) -> bool {
+        matches!(self.state, ItemState::Queued)
+    }
+
+    fn is_running(&self) -> bool {
+        matches!(self.state, ItemState::Running { .. })
+    }
+}
+
 #[derive(Default)]
 struct Inner {
     snap: Snapshot,
@@ -77,8 +102,9 @@ struct Inner {
 #[derive(Default)]
 struct Shared {
     inner: Mutex<Inner>,
-    /// The engine and the configuration it was made with; taken by the running job.
-    engine: Mutex<Option<(EngineConfig, PathBuf, Engine)>>,
+    /// The engine kept between jobs (it knows its configuration and models folder);
+    /// locked by the running job.
+    engine: Mutex<Option<Engine>>,
 }
 
 #[derive(Default, Clone)]
@@ -102,7 +128,7 @@ impl Jobs {
         {
             let mut inner = lock(&self.0.inner);
             for path in paths {
-                if inner.snap.items.iter().any(|i| i.path == path && matches!(i.state, ItemState::Queued)) {
+                if inner.snap.items.iter().any(|i| i.path == path && i.is_queued()) {
                     continue;
                 }
                 inner.next_id += 1;
@@ -115,20 +141,19 @@ impl Jobs {
 
     /// Removes items that are not running.
     pub fn remove(&self, app: &AppHandle, ids: &[ItemId]) {
-        lock(&self.0.inner).snap.items.retain(|i| !ids.contains(&i.id) || matches!(i.state, ItemState::Running { .. }));
+        lock(&self.0.inner).snap.items.retain(|i| !ids.contains(&i.id) || i.is_running());
         self.emit(app);
     }
 
     /// Removes done, failed and cancelled items.
     pub fn clear_finished(&self, app: &AppHandle) {
-        lock(&self.0.inner).snap.items.retain(|i| matches!(i.state, ItemState::Queued | ItemState::Running { .. }));
+        lock(&self.0.inner).snap.items.retain(|i| i.is_queued() || i.is_running());
         self.emit(app);
     }
 
     /// Queues a finished item again.
     pub fn requeue(&self, app: &AppHandle, id: ItemId) {
-        if let Some(item) = lock(&self.0.inner).snap.items.iter_mut().find(|i| i.id == id && !matches!(i.state, ItemState::Running { .. }))
-        {
+        if let Some(item) = lock(&self.0.inner).snap.items.iter_mut().find(|i| i.id == id && !i.is_running()) {
             item.state = ItemState::Queued;
         }
         self.emit(app);
@@ -143,9 +168,9 @@ impl Jobs {
     }
 
     /// Frees the loaded voice and engine (not while a job runs).
-    pub fn unload(&self, app: &AppHandle) -> Result<(), String> {
+    pub fn unload(&self, app: &AppHandle) -> Result<()> {
         if lock(&self.0.inner).snap.running {
-            return Err("a conversion is running".into());
+            bail!("a conversion is running");
         }
         *lock(&self.0.engine) = None;
         lock(&self.0.inner).snap.loaded = None;
@@ -153,41 +178,43 @@ impl Jobs {
         Ok(())
     }
 
-    pub fn start(&self, app: AppHandle, runtime: Arc<Runtime>, req: StartJob) -> Result<(), String> {
+    pub fn start(&self, app: AppHandle, runtime: Arc<Runtime>, req: StartJob) -> Result<()> {
         {
             let mut inner = lock(&self.0.inner);
             if inner.snap.running {
-                return Err("a conversion is already running".into());
+                bail!("a conversion is already running");
             }
             if let Some(only) = &req.only {
                 for item in inner.snap.items.iter_mut().filter(|i| only.contains(&i.id)) {
                     item.state = ItemState::Queued;
                 }
             }
-            if !inner.snap.items.iter().any(|i| matches!(i.state, ItemState::Queued) && req.only.as_ref().is_none_or(|o| o.contains(&i.id)))
-            {
-                return Err("nothing is queued".into());
+            if !inner.snap.items.iter().any(|i| i.is_queued() && req.takes(i)) {
+                bail!("nothing is queued");
             }
             inner.snap.running = true;
             inner.snap.job_error = None;
         }
         self.emit(&app);
-        let jobs = self.clone();
-        std::thread::Builder::new()
-            .name("conversion".into())
-            .spawn(move || {
-                let outcome = jobs.run(&app, runtime, &req);
-                {
-                    let mut inner = lock(&jobs.0.inner);
-                    inner.snap.running = false;
-                    inner.stopper = None;
-                    if let Err(e) = outcome {
-                        inner.snap.job_error = Some(format!("{e:#}"));
-                    }
+        let (jobs, handle) = (self.clone(), app.clone());
+        let spawned = std::thread::Builder::new().name("conversion".into()).spawn(move || {
+            let outcome = jobs.run(&handle, runtime, &req);
+            {
+                let mut inner = lock(&jobs.0.inner);
+                inner.snap.running = false;
+                inner.stopper = None;
+                if let Err(e) = outcome {
+                    inner.snap.job_error = Some(format!("{e:#}"));
                 }
-                jobs.emit(&app);
-            })
-            .map_err(|e| e.to_string())?;
+            }
+            jobs.emit(&handle);
+        });
+        if let Err(e) = spawned {
+            // No thread will clear the flag: the queue would stay "running" forever.
+            lock(&self.0.inner).snap.running = false;
+            self.emit(&app);
+            return Err(e).context("starting the conversion thread");
+        }
         Ok(())
     }
 
@@ -201,12 +228,7 @@ impl Jobs {
     /// The next queued item this job runs.
     fn next(&self, req: &StartJob) -> Option<(ItemId, PathBuf)> {
         let inner = lock(&self.0.inner);
-        inner
-            .snap
-            .items
-            .iter()
-            .find(|i| matches!(i.state, ItemState::Queued) && req.only.as_ref().is_none_or(|o| o.contains(&i.id)))
-            .map(|i| (i.id, i.path.clone()))
+        inner.snap.items.iter().find(|i| i.is_queued() && req.takes(i)).map(|i| (i.id, i.path.clone()))
     }
 
     fn run(&self, app: &AppHandle, runtime: Arc<Runtime>, req: &StartJob) -> Result<()> {
@@ -215,12 +237,12 @@ impl Jobs {
         let models = catalog::models_dir()?;
         let voice = VoiceManifest::read(&req.voice)?;
         let mut slot = lock(&self.0.engine);
-        if !slot.as_ref().is_some_and(|(cfg, dir, _)| *cfg == req.engine && *dir == models) {
+        if !slot.as_ref().is_some_and(|e| *e.config() == req.engine && e.models_dir() == models.as_path()) {
+            // The old engine's sessions go before the new one loads.
             *slot = None;
-            let engine = Engine::new(runtime, &models, req.engine.clone())?;
-            *slot = Some((req.engine.clone(), models.clone(), engine));
+            *slot = Some(Engine::new(runtime, &models, req.engine.clone())?);
         }
-        let (_, _, engine) = slot.as_mut().expect("engine just set");
+        let engine = slot.as_mut().expect("engine just set");
         let guard = engine.guard()?;
         lock(&self.0.inner).stopper = Some(guard.stopper());
         engine.load(&voice, req.index.as_deref(), &guard)?;
@@ -230,14 +252,14 @@ impl Jobs {
             if guard.check().is_err() {
                 break;
             }
-            self.set_state(app, id, ItemState::Running { stage: "Reading".into(), done: 0, total: 0 });
+            self.set_state(app, id, ItemState::Running { stage: Stage::Reading, done: 0, total: 0 });
             let started = Instant::now();
             let outcome = (|| -> Result<PathBuf> {
                 let input = audio::load_input(&path)?;
                 let out = engine.convert(&input, &req.options, &guard, &mut |p| {
                     let state = match p {
-                        Progress::Pitch => ItemState::Running { stage: "Pitch".into(), done: 0, total: 0 },
-                        Progress::Piece { done, total } => ItemState::Running { stage: "Converting".into(), done, total },
+                        Progress::Pitch => ItemState::Running { stage: Stage::Pitch, done: 0, total: 0 },
+                        Progress::Piece { done, total } => ItemState::Running { stage: Stage::Converting, done, total },
                     };
                     self.set_state(app, id, state);
                 })?;
@@ -245,19 +267,23 @@ impl Jobs {
                 encode::write_mono(&target, &out.audio, out.sample_rate, format)?;
                 Ok(target)
             })();
-            match outcome {
-                Ok(output) => self.set_state(app, id, ItemState::Done { output, seconds: started.elapsed().as_secs_f64() }),
-                Err(e) if guard.check().is_err() => {
-                    // Stopped (the user's cancel) or tripped (memory): this file ends, the job too.
-                    let state = match guard.check() {
-                        Err(g) if g.is::<yojin::guard::Stopped>() => ItemState::Cancelled,
-                        Err(g) => ItemState::Failed { error: format!("{g:#}") },
-                        Ok(()) => ItemState::Failed { error: format!("{e:#}") },
-                    };
+            let error = match outcome {
+                Ok(output) => {
+                    self.set_state(app, id, ItemState::Done { output, seconds: started.elapsed().as_secs_f64() });
+                    continue;
+                }
+                Err(e) => e,
+            };
+            match guard.check() {
+                // This file failed on its own: the next one runs.
+                Ok(()) => self.set_state(app, id, ItemState::Failed { error: format!("{error:#}") }),
+                // Stopped (the user's cancel) or tripped (memory): this file ends, the job too.
+                Err(g) => {
+                    let state =
+                        if g.is::<yojin::guard::Stopped>() { ItemState::Cancelled } else { ItemState::Failed { error: format!("{g:#}") } };
                     self.set_state(app, id, state);
                     break;
                 }
-                Err(e) => self.set_state(app, id, ItemState::Failed { error: format!("{e:#}") }),
             }
         }
         Ok(())
@@ -289,6 +315,16 @@ pub fn output_path(input: &Path, out_dir: Option<&Path>, voice: &str, format: Ou
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn item_states_keep_their_wire_shape() {
+        let running = ItemState::Running { stage: Stage::Converting, done: 1, total: 3 };
+        assert_eq!(
+            serde_json::to_value(running).unwrap(),
+            serde_json::json!({ "kind": "running", "stage": "Converting", "done": 1, "total": 3 })
+        );
+        assert_eq!(serde_json::to_value(ItemState::Queued).unwrap(), serde_json::json!({ "kind": "queued" }));
+    }
 
     #[test]
     fn outputs_never_overwrite() {
