@@ -22,6 +22,15 @@ reference facts. The Python code (`infer/`, `train/`, `webui.py`, `realtime_gui.
   `infer/cli.py`. The ONNX Runtime libraries come from yojin's `download_ort.ps1 -Dest .`
   (or `download_ort.sh .`) and are staged next to the executables when present;
   `RUSTRVC_RUNTIME_DIR` points elsewhere.
+- `crates/rustrvc-train`: training, as the WebUI's training tab runs it, in an
+  experiment folder laid out like `logs/<name>` (`experiment`). `preprocess`
+  (`train/preprocess.py`: decode at the training rate, 48 Hz `lfilter` high-pass from
+  `filter`, `slicer` = `slicer2.py`, 3.7 s clips, peak mix, 16 kHz copies), `extract`
+  (pitch and HuBERT features through `rustrvc_core::engine::Extractor`, the conversion
+  networks), `filelist` (`filelist.txt`, `config.json` from `config`, the silent `mute`
+  clip), `retrieval` (`train_index.py`, on `rustrvc_core::index` + `kmeans`), `npy`.
+  Binary `rustrvc-train` (`preprocess`, `extract`, `filelist`, `index`); fixtures from
+  `tests/fixtures/make_fixtures.py` (run with the converter's environment).
 - `src-tauri` (crate `rustrvc`): the Tauri app's commands (`lib.rs`; they return
   `error::CmdResult`, a string for the UI, and run file and model work through
   `error::blocking`), the conversion

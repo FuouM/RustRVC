@@ -8,6 +8,7 @@ pub mod encode;
 pub mod engine;
 pub mod f0;
 pub mod index;
+pub mod kmeans;
 pub mod mel;
 pub mod noise;
 pub mod resample;

@@ -6,14 +6,20 @@
 //! Format (faiss `impl/index_write.cpp`): `"IwFl"`, the index header, `nlist`,
 //! `nprobe`, the coarse quantizer (an `"IxF2"` flat index), the direct map, then the
 //! inverted lists (`"ilar"`, full or sparse sizes, each list's codes then ids).
+//!
+//! Training writes the same format: [`IvfFlat::train`] and [`IvfFlat::add`] are
+//! `train/train_index.py`'s `index.train` and `index.add`, [`IvfFlat::write`] its
+//! `faiss.write_index`.
 
 use std::{
     fs::File,
-    io::{BufReader, Read},
+    io::{BufReader, BufWriter, Read, Write},
     path::Path,
 };
 
 use anyhow::{Context, Result, bail, ensure};
+
+use crate::kmeans::{self, Clustering};
 
 /// Neighbours RVC blends per frame.
 pub const NEIGHBOURS: usize = 8;
@@ -90,6 +96,21 @@ impl<R: Read> Reader<R> {
         Ok((d as usize, ntotal as usize, metric))
     }
 }
+
+/// `train/train_index.py`'s list count for `n` vectors:
+/// `max(1, min(int(16 * sqrt(n)), n // 39))`.
+pub fn ivf_lists(n: usize) -> usize {
+    ((16.0 * (n as f64).sqrt()) as usize).min(n / 39).max(1)
+}
+
+/// Feature sets above this many frames are first reduced to [`REDUCED_CENTRES`]
+/// mini-batch k-means centres (`train/train_index.py`).
+pub const REDUCE_ABOVE: usize = 200_000;
+/// See [`REDUCE_ABOVE`].
+pub const REDUCED_CENTRES: usize = 10_000;
+
+/// faiss' placeholder for the two unused header fields.
+const HEADER_DUMMY: i64 = 1 << 20;
 
 /// Upper bound for counts read from a file (vectors, list entries): 2^34.
 const COUNT_LIMIT: u64 = 1 << 34;
@@ -177,6 +198,71 @@ impl IvfFlat {
 
     pub fn len(&self) -> usize {
         self.ntotal
+    }
+
+    /// `faiss.index_factory(dim, "IVF{nlist},Flat")` with `nprobe = 1`, trained on the
+    /// rows of `x` (`[n][dim]`) by faiss' k-means ([`kmeans::kmeans`]); no vectors yet.
+    pub fn train(dim: usize, nlist: usize, x: &[f32]) -> Result<Self> {
+        ensure!(dim > 0 && x.len().is_multiple_of(dim), "{} values are not rows of {dim}", x.len());
+        let n = x.len() / dim;
+        ensure!(nlist >= 1 && n >= nlist, "{n} vectors cannot train {nlist} lists");
+        let centroids = kmeans::kmeans(x, dim, nlist, &Clustering::default());
+        Ok(Self { dim, nprobe: 1, centroids, lists: vec![(Vec::new(), Vec::new()); nlist], ntotal: 0 })
+    }
+
+    /// faiss `add`: each row of `x` joins its nearest centroid's list, with the next id.
+    pub fn add(&mut self, x: &[f32]) -> Result<()> {
+        let d = self.dim;
+        ensure!(x.len().is_multiple_of(d), "{} values are not rows of {d}", x.len());
+        for (v, (list, _)) in x.chunks_exact(d).zip(kmeans::assign(&self.centroids, d, x)) {
+            let (codes, ids) = &mut self.lists[list];
+            codes.extend_from_slice(v);
+            ids.push(self.ntotal as i64);
+            self.ntotal += 1;
+        }
+        Ok(())
+    }
+
+    /// `faiss.write_index` to `path`.
+    pub fn write(&self, path: &Path) -> Result<()> {
+        let file = File::create(path).with_context(|| format!("creating {}", path.display()))?;
+        let mut w = BufWriter::with_capacity(1 << 20, file);
+        self.write_to(&mut w).and_then(|()| Ok(w.flush()?)).with_context(|| format!("writing the faiss index {}", path.display()))
+    }
+
+    /// `faiss.write_index` (`write_index` for `IndexIVFFlat`, list sizes in full).
+    pub fn write_to(&self, mut w: impl Write) -> Result<()> {
+        let header = |w: &mut dyn Write, ntotal: usize| -> std::io::Result<()> {
+            w.write_all(&(self.dim as i32).to_le_bytes())?;
+            w.write_all(&(ntotal as i64).to_le_bytes())?;
+            w.write_all(&HEADER_DUMMY.to_le_bytes())?;
+            w.write_all(&HEADER_DUMMY.to_le_bytes())?;
+            w.write_all(&[1])?; // is_trained
+            w.write_all(&1i32.to_le_bytes()) // METRIC_L2
+        };
+        let u64s = |w: &mut dyn Write, v: u64| w.write_all(&v.to_le_bytes());
+        let nlist = self.nlist();
+        w.write_all(b"IwFl")?;
+        header(&mut w, self.ntotal)?;
+        u64s(&mut w, nlist as u64)?;
+        u64s(&mut w, self.nprobe as u64)?;
+        w.write_all(b"IxF2")?;
+        header(&mut w, nlist)?;
+        u64s(&mut w, self.centroids.len() as u64)?;
+        self.centroids.iter().try_for_each(|v| w.write_all(&v.to_le_bytes()))?;
+        w.write_all(&[0])?; // direct map: none
+        u64s(&mut w, 0)?;
+        w.write_all(b"ilar")?;
+        u64s(&mut w, nlist as u64)?;
+        u64s(&mut w, (self.dim * 4) as u64)?;
+        w.write_all(b"full")?;
+        u64s(&mut w, nlist as u64)?;
+        self.lists.iter().try_for_each(|(_, ids)| u64s(&mut w, ids.len() as u64))?;
+        for (codes, ids) in &self.lists {
+            codes.iter().try_for_each(|v| w.write_all(&v.to_le_bytes()))?;
+            ids.iter().try_for_each(|id| w.write_all(&id.to_le_bytes()))?;
+        }
+        Ok(())
     }
 
     pub fn is_empty(&self) -> bool {
@@ -359,5 +445,38 @@ pub(crate) mod tests {
     fn rejects_other_files() {
         assert!(IvfFlat::read_from(b"IxF2....".as_slice()).is_err());
         assert!(IvfFlat::read_from(b"PK\x03\x04".as_slice()).is_err());
+    }
+
+    #[test]
+    fn writes_what_it_reads() {
+        let bytes = sample();
+        let idx = IvfFlat::read_from(bytes.as_slice()).unwrap();
+        let mut out = Vec::new();
+        idx.write_to(&mut out).unwrap();
+        assert_eq!(out, bytes);
+    }
+
+    #[test]
+    fn trains_adds_and_searches() {
+        // Two clusters of four points.
+        let x: Vec<f32> = [[0.0, 0.0], [0.1, 0.0], [0.0, 0.1], [0.1, 0.1], [9.0, 9.0], [9.1, 9.0], [9.0, 9.1], [9.1, 9.1]].concat();
+        let mut idx = IvfFlat::train(2, 2, &x).unwrap();
+        idx.add(&x).unwrap();
+        assert_eq!((idx.len(), idx.nlist(), idx.nprobe), (8, 2, 1));
+        let hits = idx.search(&[9.05, 9.05], 8);
+        assert_eq!(hits.len(), 4, "nprobe 1 sees one cluster");
+        let mut out = Vec::new();
+        idx.write_to(&mut out).unwrap();
+        let back = IvfFlat::read_from(out.as_slice()).unwrap();
+        assert_eq!(back.search(&[0.0, 0.0], 1)[0].1, &[0.0, 0.0]);
+    }
+
+    #[test]
+    fn list_count_follows_train_index() {
+        assert_eq!(ivf_lists(10), 1);
+        assert_eq!(ivf_lists(3900), 100);
+        // min(16 * sqrt(200000) = 7155, 200000 // 39 = 5128).
+        assert_eq!(ivf_lists(200_000), 5128);
+        assert_eq!(ivf_lists(10_000), 256);
     }
 }
