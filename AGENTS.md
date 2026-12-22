@@ -7,8 +7,8 @@ reference facts. The Python code (`infer/`, `train/`, `webui.py`, `realtime_gui.
 ## Layout
 
 - `crates/rustrvc-core`: engine, no Tauri. `audio` (Symphonia decode, mono, resample to
-  16 kHz, peak limit), `resample` (resampy `kaiser_best`/`kaiser_fast`), `encode` (WAV,
-  FLAC, MP3), `dsp` (48 Hz high-pass `filtfilt`, reflect pad, RMS, torch-style linear
+  16 kHz, peak limit), `resample` (resampy `kaiser_best`/`kaiser_fast`), `encode` (mono
+  WAV, FLAC, MP3), `dsp` (48 Hz high-pass `filtfilt`, reflect pad, RMS, torch-style linear
   interpolation, `change_rms`), `mel` (RMVPE's log-mel), `f0` (RMVPE decode, unvoiced
   fill, key shift, coarse pitch), `index` (faiss IVF-Flat reader, search, retrieval
   blend), `segment` (long-audio cut points and pieces).

@@ -83,10 +83,6 @@ impl Engine {
         &self.cfg
     }
 
-    pub fn voice(&self) -> Option<&VoiceManifest> {
-        self.loaded.as_ref().map(|l| &l.voice)
-    }
-
     /// A memory guard for one job on this engine's backend.
     pub fn guard(&self) -> Result<MemoryGuard> {
         if self.cfg.backend == Backend::Cpu {
@@ -135,11 +131,6 @@ impl Engine {
         let index = load_index(index.as_deref(), voice)?;
         self.loaded = Some(Loaded { voice: voice.clone(), hubert, rmvpe, synth, index });
         Ok(())
-    }
-
-    /// Unloads the voice's sessions (frees their memory).
-    pub fn unload(&mut self) {
-        self.loaded = None;
     }
 
     /// `Pipeline.pipeline` on `audio` (16 kHz mono, as [`crate::audio::load_input`] gives).

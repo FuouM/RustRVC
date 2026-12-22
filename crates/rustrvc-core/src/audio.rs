@@ -30,28 +30,6 @@ pub struct Decoded {
 
 /// Decodes the default audio track of `path`.
 pub fn decode(path: &Path) -> Result<Decoded> {
-    let mut channels: Vec<Vec<f32>> = Vec::new();
-    let sample_rate = decode_each_with_hint(path, |n_ch, planar, n_frames| {
-        if channels.is_empty() {
-            let cap = n_frames.filter(|&n| n <= (1 << 28)).unwrap_or(0) as usize;
-            channels = (0..n_ch).map(|_| Vec::with_capacity(cap)).collect();
-        }
-        let frames = planar.len() / n_ch;
-        for (c, ch) in channels.iter_mut().enumerate() {
-            ch.extend_from_slice(&planar[c * frames..(c + 1) * frames]);
-        }
-    })?;
-    Ok(Decoded { sample_rate, channels })
-}
-
-/// Decodes the default audio track of `path` one packet at a time without
-/// holding the file: `each(channels, planar)` gets every packet's samples,
-/// channel after channel. Returns the sample rate.
-pub fn decode_each(path: &Path, mut each: impl FnMut(usize, &[f32])) -> Result<u32> {
-    decode_each_with_hint(path, |n_ch, planar, _| each(n_ch, planar))
-}
-
-fn decode_each_with_hint(path: &Path, mut each: impl FnMut(usize, &[f32], Option<u64>)) -> Result<u32> {
     let file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
     let mut hint = Hint::new();
@@ -70,8 +48,7 @@ fn decode_each_with_hint(path: &Path, mut each: impl FnMut(usize, &[f32], Option
         .make(&params, &DecoderOptions::default())
         .with_context(|| format!("{}: unsupported codec", path.display()))?;
 
-    let mut n_ch = 0;
-    let mut total = 0u64;
+    let mut channels: Vec<Vec<f32>> = Vec::new();
     let mut buf: Option<SampleBuffer<f32>> = None;
     loop {
         let packet = match format.next_packet() {
@@ -90,20 +67,24 @@ fn decode_each_with_hint(path: &Path, mut each: impl FnMut(usize, &[f32], Option
             Err(e) => return Err(e).with_context(|| format!("decoding {}", path.display())),
         };
         let spec = *decoded.spec();
-        if n_ch == 0 {
-            n_ch = spec.channels.count();
+        let n_ch = spec.channels.count();
+        if channels.is_empty() {
+            let cap = params.n_frames.filter(|&n| n <= (1 << 28)).unwrap_or(0) as usize;
+            channels = (0..n_ch).map(|_| Vec::with_capacity(cap)).collect();
         }
-        ensure!(spec.channels.count() == n_ch, "{}: channel count changes mid-file", path.display());
+        ensure!(n_ch == channels.len(), "{}: channel count changes mid-file", path.display());
         let sb = match &mut buf {
             Some(b) if b.capacity() >= decoded.capacity() => b,
             _ => buf.insert(SampleBuffer::new(decoded.capacity() as u64, spec)),
         };
         sb.copy_planar_ref(decoded);
-        total += (sb.len() / n_ch) as u64;
-        each(n_ch, sb.samples(), params.n_frames);
+        let frames = sb.len() / n_ch;
+        for (ch, planar) in channels.iter_mut().zip(sb.samples().chunks_exact(frames.max(1))) {
+            ch.extend_from_slice(planar);
+        }
     }
-    ensure!(total > 0, "{}: no audio samples", path.display());
-    Ok(sample_rate)
+    ensure!(channels.first().is_some_and(|c| !c.is_empty()), "{}: no audio samples", path.display());
+    Ok(Decoded { sample_rate, channels })
 }
 
 impl Decoded {
@@ -117,14 +98,6 @@ impl Decoded {
                 (0..chs[0].len()).map(|i| chs.iter().map(|c| c[i]).sum::<f32>() / n).collect()
             }
         }
-    }
-
-    pub fn len(&self) -> usize {
-        self.channels.first().map_or(0, Vec::len)
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
     }
 }
 
