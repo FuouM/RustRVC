@@ -124,7 +124,7 @@ async fn scan_models() -> Result<ModelsInfo, String> {
                 Ok(v) => VoiceInfo {
                     dir: path,
                     name: v.name.clone(),
-                    version: Some(engine::version_label(v.version)),
+                    version: Some(v.version.label()),
                     f0: v.f0,
                     sample_rate: v.sample_rate,
                     speakers: v.speakers,

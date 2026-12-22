@@ -13,9 +13,11 @@ reference facts. The Python code (`infer/`, `train/`, `webui.py`, `realtime_gui.
   fill, key shift, coarse pitch), `index` (faiss IVF-Flat reader, search, retrieval
   blend), `segment` (long-audio cut points and pieces).
 - `crates/rustrvc-core`, the engine side: `catalog` (models folder, `base.json` and
-  `voice.json` manifests, settings path), `noise` (the synthesiser's seeded noise,
-  counter-based so Python can rebuild it), `engine` (yojin sessions for HuBERT, RMVPE and
-  one voice; `Engine::convert` is `Pipeline.pipeline`).
+  `voice.json` manifests), `settings` (`settings.json`: path, atomic save, the
+  `modelsDir` lookup; the app and the CLI share it), `noise` (the synthesiser's seeded
+  noise, counter-based so Python can rebuild it), `engine` (yojin sessions for HuBERT,
+  RMVPE and one voice; `Engine::convert` is `Pipeline.pipeline`; `engine/options.rs` holds
+  the request and result types, `engine/nets.rs` one run of each network).
 - `crates/rustrvc-cli`: `rustrvc-cli`, the scriptable surface; `convert` mirrors
   `infer/cli.py`. The ONNX Runtime libraries come from yojin's `download_ort.ps1 -Dest .`
   (or `download_ort.sh .`) and are staged next to the executables when present;
@@ -23,7 +25,7 @@ reference facts. The Python code (`infer/`, `train/`, `webui.py`, `realtime_gui.
 - `src-tauri` (crate `rustrvc`): the Tauri app's commands (`lib.rs`), the conversion
   queue and its worker thread (`job.rs`: one engine kept between jobs while its settings
   and models folder stay the same; outputs `<input>_<voice>.<ext>`, never overwriting),
-  `settings.json` next to the executable (`settings.rs`, ported from Sabitori).
+  the settings commands (`settings.rs`, over `rustrvc_core::settings`).
 - `src/`: Solid 2 + `soulwindow` (pinned tag) frontend in Sabitori's DAW layout:
   `App.tsx` (menu, transport, inspector, status bar; settings saved on each change),
   `Queue.tsx`, `api.ts` (command and event types; keep them in step with the Rust

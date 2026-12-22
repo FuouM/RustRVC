@@ -16,6 +16,10 @@ use crate::resample::{self, Kaiser};
 /// Sample rate of HuBERT and RMVPE input.
 pub const FEATURE_RATE: u32 = 16_000;
 
+/// File extensions (lower case) of the audio RustRVC picks up from folders and drops.
+/// The app's frontend keeps the same list (`src/api.ts`).
+pub const EXTENSIONS: [&str; 9] = ["wav", "flac", "mp3", "m4a", "ogg", "aac", "aiff", "aif", "opus"];
+
 /// Decoded audio as it was in the file.
 #[derive(Debug, Clone)]
 pub struct Decoded {

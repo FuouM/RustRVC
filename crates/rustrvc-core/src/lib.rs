@@ -12,3 +12,4 @@ pub mod mel;
 pub mod noise;
 pub mod resample;
 pub mod segment;
+pub mod settings;

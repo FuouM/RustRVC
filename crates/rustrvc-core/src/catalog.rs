@@ -6,17 +6,17 @@
 //! ```
 //!
 //! RustRVC is portable: the folder is `RUSTRVC_MODELS_DIR`, else the settings file's
-//! `modelsDir` (relative to the executable's folder), else `models/` next to the
-//! executable. The settings file is `settings.json` next to the executable
-//! (`RUSTRVC_SETTINGS` overrides it).
+//! `modelsDir` (relative to the executable's folder; [`crate::settings`]), else `models/`
+//! next to the executable.
 
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 
+use crate::settings;
+
 pub const MODELS_DIR_ENV: &str = "RUSTRVC_MODELS_DIR";
-pub const SETTINGS_ENV: &str = "RUSTRVC_SETTINGS";
 /// The settings file key naming the models folder.
 pub const MODELS_DIR_SETTING: &str = "modelsDir";
 
@@ -31,32 +31,14 @@ pub fn exe_dir() -> Result<PathBuf> {
     Ok(exe.parent().context("the executable has no folder")?.to_path_buf())
 }
 
-/// `settings.json` next to the executable, or `RUSTRVC_SETTINGS`.
-pub fn settings_path() -> Result<PathBuf> {
-    match std::env::var_os(SETTINGS_ENV) {
-        Some(p) => Ok(PathBuf::from(p)),
-        None => Ok(exe_dir()?.join("settings.json")),
-    }
-}
-
 pub fn models_dir() -> Result<PathBuf> {
     if let Some(dir) = std::env::var_os(MODELS_DIR_ENV) {
         return Ok(PathBuf::from(dir));
     }
     let exe_dir = exe_dir()?;
-    let settings = settings_path()?;
-    let configured = match std::fs::read(&settings) {
-        Ok(bytes) => {
-            let v: serde_json::Value = serde_json::from_slice(&bytes).with_context(|| format!("{}: not valid JSON", settings.display()))?;
-            v.get(MODELS_DIR_SETTING).and_then(serde_json::Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(PathBuf::from)
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => return Err(e).with_context(|| format!("reading {}", settings.display())),
-    };
-    Ok(match configured {
-        Some(dir) => exe_dir.join(dir),
-        None => exe_dir.join("models"),
-    })
+    let saved = settings::load(&settings::path()?)?;
+    let configured = saved.as_ref().and_then(|v| settings::string(v, MODELS_DIR_SETTING));
+    Ok(exe_dir.join(configured.unwrap_or("models")))
 }
 
 /// ONNX Runtime's optimized-graph cache for GPU sessions: `<models>/.ortcache`. Safe to delete.
@@ -83,6 +65,20 @@ impl Version {
             Version::V1 => 256,
             Version::V2 => 768,
         }
+    }
+
+    /// `v1` / `v2`, as manifests and the UI write it.
+    pub fn label(self) -> &'static str {
+        match self {
+            Version::V1 => "v1",
+            Version::V2 => "v2",
+        }
+    }
+}
+
+impl std::fmt::Display for Version {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.label())
     }
 }
 
