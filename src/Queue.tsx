@@ -1,7 +1,7 @@
 /** The queue: one row per input file with its state and the actions that fit it. */
 import { For, Show } from "solid-js";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { Button, Icon, ListItem, ProgressBar } from "soulwindow/solid";
+import { Button, Icon, ListItem, ProgressLine } from "soulwindow/solid";
 import { api, errorText, fileName, type ItemState, type QueueItem, type Snapshot } from "./api";
 
 const STATE_ICONS: Record<ItemState["kind"], string> = {
@@ -29,7 +29,7 @@ export function QueueList(props: {
           class="rv-track"
           leading={<Icon name={STATE_ICONS[it().state.kind]} spin={it().state.kind === "running"} />}
           title={
-            <div class="rv-track-name" title={it().path}>
+            <div class="sw-clamp-2" title={it().path}>
               {fileName(it().path)}
             </div>
           }
@@ -84,20 +84,19 @@ function ItemBody(props: { item: QueueItem }) {
             return <div class="ds-muted">Queued</div>;
           case "running":
             return (
-              <div class="rv-item-progress">
-                <ProgressBar value={s.total > 0 ? s.done / s.total : undefined} />
-                <span>{s.total > 1 ? `${s.stage} ${Math.min(s.done + 1, s.total)}/${s.total}` : s.stage}</span>
-              </div>
+              <ProgressLine value={s.total > 0 ? s.done / s.total : undefined} aria-label={s.stage}>
+                {s.total > 1 ? `${s.stage} ${Math.min(s.done + 1, s.total)}/${s.total}` : s.stage}
+              </ProgressLine>
             );
           case "done":
             return (
-              <div class="ds-muted rv-clip" title={s.output}>
+              <div class="ds-muted sw-truncate" title={s.output}>
                 {fileName(s.output)} · {s.seconds.toFixed(1)} s
               </div>
             );
           case "failed":
             return (
-              <div class="rv-error rv-clip" title={s.error}>
+              <div class="rv-error sw-truncate" title={s.error}>
                 {s.error}
               </div>
             );

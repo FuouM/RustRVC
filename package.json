@@ -20,7 +20,7 @@
     "@tauri-apps/plugin-opener": "^2.7.3",
     "bootstrap-icons": "^1.11",
     "solid-js": "^2.0.5",
-    "soulwindow": "github:FuouM/soulwindow#v1.1.0"
+    "soulwindow": "github:FuouM/soulwindow#1c1cf9568d9ae43e96c707b2174cb3c2d4c8eaaa"
   },
   "devDependencies": {
     "@solidjs/vite-plugin": "^3.0.1",
